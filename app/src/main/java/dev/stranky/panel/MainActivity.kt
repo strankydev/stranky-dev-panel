@@ -1,0 +1,293 @@
+package dev.stranky.panel
+
+import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import android.app.KeyguardManager
+import android.os.Build
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.PictureDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.*
+import android.text.Editable
+import android.text.TextWatcher
+import com.caverock.androidsvg.SVG
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URL
+import java.util.concurrent.Executors
+import javax.net.ssl.HttpsURLConnection
+
+class MainActivity: FragmentActivity() {
+    private val worker=Executors.newFixedThreadPool(4)
+    private lateinit var vault:Vault
+    private val settings by lazy { getSharedPreferences("ui",MODE_PRIVATE) }
+    private var profiles=mutableListOf<Profile>()
+    private var active:Profile?=null
+    private var generation=0
+    private var page=0
+    private var dir=""
+    private var home=""
+    private var hidden=false
+    private lateinit var root:LinearLayout
+    private lateinit var body:LinearLayout
+    private lateinit var status:TextView
+    private var dark=true
+    private var logo:android.graphics.Picture?=null
+    private var logoView:ImageView?=null
+    private val cache=mutableMapOf<String,Any?>()
+    private var cacheTime=0L
+    private var syncEpoch=0
+    private val syncErrors=mutableMapOf<String,String>()
+    private var syncPending=0
+    private var vaultHealthy=true
+    private var unlocked=false
+    private var authenticating=false
+    private var authAction:(()->Unit)?=null
+    private lateinit var biometricPrompt:BiometricPrompt
+    private val lockEnabled get()=settings.getBoolean("biometric_lock",false)
+    // Android 8–10 do not support STRONG + DEVICE_CREDENTIAL in AndroidX.
+    private val authenticators get()=(if(Build.VERSION.SDK_INT>=30) BiometricManager.Authenticators.BIOMETRIC_STRONG else BiometricManager.Authenticators.BIOMETRIC_WEAK) or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+
+    private var pendingUpload:Pair<Profile,String>?=null
+    private var pendingText:Pair<Profile,String>?=null
+    private var imported=emptyList<Tool>()
+    private val bg get()=Color.parseColor(if(dark)"#0B0D10" else "#F8F9FA")
+    private val surface get()=Color.parseColor(if(dark)"#14181F" else "#FFFFFF")
+    private val border get()=Color.parseColor(if(dark)"#232933" else "#E2E8F0")
+    private val fg get()=Color.parseColor(if(dark)"#F8FAFC" else "#0F172A")
+    private val secondary get()=Color.parseColor(if(dark)"#94A3B8" else "#64748B")
+    private val blue get()=Color.parseColor(if(dark)"#60A5FA" else "#2563EB")
+    override fun onCreate(savedInstanceState:Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE,WindowManager.LayoutParams.FLAG_SECURE)
+        dark=when(settings.getString("theme","dark")){"light"->false;"system"->(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;else->true}
+        biometricPrompt=BiometricPrompt(this,ContextCompat.getMainExecutor(this),object:BiometricPrompt.AuthenticationCallback(){
+            override fun onAuthenticationSucceeded(result:BiometricPrompt.AuthenticationResult){
+                authenticating=false
+                if(isFinishing||isDestroyed)return
+                val action=authAction;authAction=null
+                if(!unlocked&&lockEnabled) openPanel() else action?.invoke()
+            }
+            override fun onAuthenticationError(errorCode:Int,errString:CharSequence){
+                authenticating=false;authAction=null
+                if(!isFinishing&&!isDestroyed)toast(errString.toString())
+            }
+            override fun onAuthenticationFailed(){ /* System prompt remains open. */ }
+        })
+        if(lockEnabled)drawLock() else openPanel()
+    }
+    private fun openPanel(){
+        if(unlocked)return
+        unlocked=true
+        vault=Vault(this)
+        try { val (p,id)=vault.load(); profiles=p.toMutableList(); active=p.find { it.id==id } ?: p.firstOrNull() } catch(e:Exception) { vaultHealthy=false; Toast.makeText(this,"Šifrované profily se nepodařilo otevřít. Původní data nebyla smazána.",Toast.LENGTH_LONG).show() }
+        restoreCache(); draw(); loadLogo(); if(active!=null) preload()
+    }
+    private fun drawLock(){
+        val screen=linear().apply{setBackgroundColor(bg);gravity=Gravity.CENTER;setPadding(dp(24),dp(24),dp(24),dp(24))}
+        val icon=ImageView(this).apply{setImageResource(R.drawable.launcher);contentDescription="STRÁNKY.DEV"}
+        screen.addView(icon,LinearLayout.LayoutParams(dp(80),dp(80)))
+        screen.addView(text("STRÁNKY.DEV PANEL",23,fg,true))
+        screen.addView(text("Aplikace je zamčená. Ověřte se otiskem nebo zámkem telefonu.",15,secondary).apply{gravity=Gravity.CENTER})
+        addButton(screen,"Odemknout"){authenticate("Odemknout aplikaci") { openPanel() }}
+        addButton(screen,"Ukončit aplikaci"){finishAndRemoveTask()}
+        setContentView(screen)
+    }
+    private fun authenticate(reason:String,action:()->Unit){
+        if(authenticating)return
+        val secure=getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+        val availability=BiometricManager.from(this).canAuthenticate(authenticators)
+        if(!secure || availability!=BiometricManager.BIOMETRIC_SUCCESS){toast("Ověření není dostupné. Nastavte v Androidu bezpečný zámek obrazovky a případně otisk prstu.");return}
+        authAction=action;authenticating=true
+        try{
+            biometricPrompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(reason).setSubtitle("STRÁNKY.DEV PANEL").setAllowedAuthenticators(authenticators).build())
+        }catch(e:Exception){authAction=null;authenticating=false;toast("Ověření se nepodařilo spustit.")}
+    }
+    private fun securitySettings(){
+        AlertDialog.Builder(this).setTitle("Zabezpečení aplikace")
+            .setMessage(if(lockEnabled)"Zámek při novém spuštění je zapnutý. Změnu potvrdíte systémovým ověřením." else "Zapněte zámek při novém spuštění aplikace. Použije se otisk nebo bezpečný zámek telefonu.")
+            .setNegativeButton("Zrušit",null)
+            .setPositiveButton(if(lockEnabled)"Vypnout zámek" else "Zapnout zámek"){_,_->
+                val enable=!lockEnabled
+                authenticate(if(enable)"Zapnout zámek" else "Vypnout zámek"){
+                    if(settings.edit().putBoolean("biometric_lock",enable).commit())toast(if(enable)"Zámek zapnutý." else "Zámek vypnutý.") else toast("Nastavení se nepodařilo uložit.")
+                }
+            }.show()
+    }
+    override fun onDestroy(){ worker.shutdownNow();super.onDestroy() }
+    private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
+    private fun linear(vertical:Boolean=true)=LinearLayout(this).apply { orientation=if(vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
+    private fun shape(color:Int=surface, radius:Int=12)=GradientDrawable().apply { setColor(color);cornerRadius=dp(radius).toFloat();setStroke(dp(1),border) }
+    private fun text(s:String,size:Int=15,color:Int=fg,bold:Boolean=false)=TextView(this).apply { text=s;textSize=size;setTextColor(color);if(bold)setTypeface(null,Typeface.BOLD);setPadding(0,dp(5),0,dp(5)) }
+    private fun button(s:String,on:()->Unit)=Button(this).apply { text=s;isAllCaps=false;setTextColor(blue);background=shape();setPadding(dp(10),dp(6),dp(10),dp(6));minHeight=dp(44);setOnClickListener{on()} }
+    private fun addButton(parent:LinearLayout,s:String,on:()->Unit){parent.addView(button(s,on),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})}
+    private fun row(parent:LinearLayout):LinearLayout=linear(false).apply { gravity=Gravity.CENTER_VERTICAL;parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)}) }
+    private fun card(parent:LinearLayout):LinearLayout=linear().apply { background=shape();setPadding(dp(14),dp(12),dp(14),dp(12));parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)}) }
+    private fun title(parent:LinearLayout,s:String){parent.addView(text(s,23,fg,true))}
+    private fun field(parent:LinearLayout,label:String,value:String="",secret:Boolean=false,multi:Boolean=false):EditText {
+        parent.addView(text(label,13,secondary));return EditText(this).apply { setTextColor(fg);setHintTextColor(secondary);setText(value);isSaveEnabled=false;setSingleLine(!multi);inputType=if(secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else if(multi) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;setPadding(dp(10),dp(10),dp(10),dp(10));background=shape();if(multi)minLines=4;parent.addView(this,LinearLayout.LayoutParams(-1,-2)) }
+    }
+    private fun draw(){
+        generation++
+        window.statusBarColor=bg;window.navigationBarColor=bg
+        window.decorView.systemUiVisibility=if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        root=linear().apply{setBackgroundColor(bg);setPadding(dp(14),dp(10),dp(14),dp(8))}
+        // Handle edge-to-edge on newer Android targets without covering system bars.
+        root.setOnApplyWindowInsetsListener { v,insets -> v.setPadding(dp(14),dp(10)+insets.systemWindowInsetTop,dp(14),dp(8)+insets.systemWindowInsetBottom);insets.consumeSystemWindowInsets() }
+        setContentView(root)
+        val header=row(root)
+        logoView=ImageView(this).apply{setImageResource(R.drawable.launcher);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Logo STRÁNKY.DEV";logo?.let{setLayerType(View.LAYER_TYPE_SOFTWARE,null);setImageDrawable(PictureDrawable(it));setColorFilter(fg)}}
+        header.addView(logoView,LinearLayout.LayoutParams(dp(if(logo==null)44 else 125),dp(42)))
+        val brand=text(if(logo==null)"STRÁNKY.DEV\nPANEL" else "PANEL",16,fg,true);brand.setPadding(dp(10),0,0,0);header.addView(brand,LinearLayout.LayoutParams(0,-2,1f))
+        if(active!=null){ header.addView(button("↻"){ draw();preload() });header.addView(button("⚙"){ settingsDialog() });addButton(root,"${active!!.name}  ·  ${active!!.user}  ▾"){profilesDialog()} }
+        status=text(if(active==null)"0.0.1.0b  •  Připojení k hostingu" else "HTTPS · ${active!!.url}",12,secondary);root.addView(status)
+        val scroll=ScrollView(this).apply{isFillViewport=true};body=linear();scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        if(active==null){ if(vaultHealthy) onboarding(body) else body.addView(text("Úložiště nelze otevřít. Kvůli ochraně původních profilů je ukládání zablokováno.",15,fg));return }
+        when(page){0->dashboard();1->emails();2->files();else->tools()}
+        val nav=row(root);listOf("Přehled","E-maily","Soubory","Nástroje").forEachIndexed{i,s->val b=button(s){page=i;draw()};b.textSize=12f;if(i==page)b.setTextColor(fg);nav.addView(b,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(3)})}
+    }
+    private fun loadLogo(){worker.execute{
+        try { val c=URL("https://stranky.dev/wp-content/uploads/2026/11/default-monochrome.svg").openConnection() as HttpsURLConnection;c.connectTimeout=10000;c.readTimeout=10000;c.instanceFollowRedirects=false
+            val bytes=try { check(c.responseCode==200);c.inputStream.use{Api.bounded(it,512*1024)} }finally{c.disconnect()}
+            val picture=SVG.getFromInputStream(bytes.inputStream()).renderToPicture();runOnUiThread{if(!isFinishing&&!isDestroyed){logo=picture;logoView?.apply{layoutParams=LinearLayout.LayoutParams(dp(125),dp(42));setLayerType(View.LAYER_TYPE_SOFTWARE,null);setImageDrawable(PictureDrawable(picture));setColorFilter(fg)}}}
+        }catch(_:Exception){/* keep supplied icon and wordmark */}
+    }}
+    private fun errorMessage(e:Throwable):String=when(e){is javax.net.ssl.SSLException->"Chyba TLS certifikátu. Ověřte hostname a certifikát serveru.";is java.net.SocketTimeoutException->"Server neodpověděl v časovém limitu.";is java.net.UnknownHostException->"Adresa serveru nebyla nalezena.";is java.net.ConnectException->"Server není dostupný na zadaném portu.";is IllegalArgumentException,is IllegalStateException->e.message?:"Operace selhala.";else->"Operace se nezdařila (${e.javaClass.simpleName})."}
+    private fun <T> task(p:Profile?=active, label:String="Načítám…", work:()->T, done:(T)->Unit, failed:(String)->Unit={toast(it)}) {
+        val g=generation;status.text=label
+        worker.execute{try{val data=work();runOnUiThread{if(!isDestroyed&&generation==g&&active?.id==p?.id){status.text="Připraveno";done(data)}}}catch(e:Exception){val message=errorMessage(e);runOnUiThread{if(!isDestroyed&&generation==g&&active?.id==p?.id){status.text=message;failed(message)}}}}
+    }
+    private fun toast(s:String){Toast.makeText(this,s,Toast.LENGTH_LONG).show()}
+    private fun confirm(s:String,run:()->Unit){AlertDialog.Builder(this).setTitle("Potvrzení změny").setMessage(s).setNegativeButton("Zrušit",null).setPositiveButton("Provést"){_,_->run()}.show()}
+    private fun onboarding(parent:LinearLayout,existing:Profile?=null,close:(()->Unit)?=null){
+        title(parent,"Připojte svůj cPanel server");parent.addView(text("Přístup je uložen šifrovaně. Doporučujeme samostatný cPanel API token.",14,secondary))
+        val name=field(parent,"Název profilu",existing?.name?:"");val host=field(parent,"Hostname / HTTPS URL",existing?.url?:"");host.hint="server.example.cz:2083"
+        val user=field(parent,"Uživatelské jméno",existing?.user?:"");val token=CheckBox(this).apply{text="Použít API token (doporučeno)";setTextColor(fg);isChecked=existing?.token?:true};parent.addView(token)
+        val secret=field(parent,"API token / heslo", "",true);secret.hint="Nový token nebo heslo"
+        addButton(parent,"Otestovat a uložit připojení"){
+            try{val url=Endpoint.normalize(host.text.toString());val u=user.text.toString().trim();val sec=secret.text.toString();require(u.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.-]*"))&&sec.isNotBlank()){ "Vyplňte platné uživatelské jméno a token nebo heslo." };val p=Profile(existing?.id?:java.util.UUID.randomUUID().toString(),name.text.toString().ifBlank{url},url,u,sec,token.isChecked)
+                task(label="Ověřuji připojení…",work={Api(p).call("Variables","get_user_information")},done={info->
+                    try{val next=profiles.filterNot{it.id==p.id}+p;vault.save(next,p.id);vault.clearCache(p.id);profiles=next.toMutableList();active=p;resetProfile();cache["account"]=info;close?.invoke();page=0;draw();preload()}catch(e:Exception){toast("Profil nelze uložit: ${errorMessage(e)}")}
+                })
+            }catch(e:Exception){toast(errorMessage(e))}
+        };parent.addView(text("Token vytvoříte v cPanelu → Security → Manage API Tokens. HTTPS je povinné; neplatné certifikáty nejsou přijímány.",13,secondary))
+    }
+    private fun resetProfile(){syncEpoch++;cache.clear();cacheTime=0;syncPending=0;syncErrors.clear();dir="";home="";pendingUpload=null;pendingText=null}
+    private fun restoreCache(){val p=active?:return;try{val j=vault.loadCache(p.id)?:return;cacheTime=j.optLong("timestamp");j.keys().forEach{k->if(k!="timestamp")cache[k]=j.opt(k).takeUnless{it==JSONObject.NULL}};updateHome(cache["account"])}catch(_:Exception){vault.clearCache(p.id)}}
+    private fun persistCache(){val p=active?:return;try{vault.saveCache(p.id,cache);cacheTime=System.currentTimeMillis()}catch(_:Exception){/* RAM data remain usable */}}
+    private fun updateHome(result:Any?){if(result is JSONObject){home=result.optString("homedir",result.optString("home",""));if(dir.isEmpty())dir=home}}
+    private fun preload(){val p=active?:return;val epoch=++syncEpoch
+        val requests=listOf(Triple("account","Variables","get_user_information"),Triple("stats","StatsBar","get_stats"),Triple("domains","DomainInfo","list_domains"),Triple("email","Email","list_pops_with_disk"),Triple("resources","ResourceUsage","get_usages"))
+        syncPending=requests.size;syncErrors.clear();if(page==0)refreshDashboard()
+        requests.forEach{(key,m,f)->worker.execute{
+            val result=runCatching{Api(p).call(m,f,if(key=="stats")mapOf("display" to Catalog.stats) else emptyMap())}
+            runOnUiThread{if(!isDestroyed&&active?.id==p.id&&syncEpoch==epoch){
+                result.onSuccess{cache[key]=it;if(key=="account")updateHome(it)}.onFailure{syncErrors[key]=errorMessage(it)}
+                syncPending--;if(syncPending==0&&syncErrors.size<requests.size)persistCache();if(page==0)refreshDashboard()
+            }}
+        }}
+    }
+    private fun refreshDashboard(){if(page==0&&active!=null){body.removeAllViews();dashboard(false)}}
+    private fun favorites()=settings.getStringSet("favorites",Catalog.defaults)?.toSet()?:Catalog.defaults
+    private fun toggle(t:Tool){val f=favorites().toMutableSet();if(!f.add(t.id))f.remove(t.id);settings.edit().putStringSet("favorites",f).apply();draw()}
+    private fun dashboard(load:Boolean=true){
+        title(body,"Přehled")
+        body.addView(text(if(syncPending>0)"Synchronizuji ($syncPending zbývá)…" else if(cacheTime>0)"Poslední uložený přehled: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(cacheTime)) else "Přehled zatím nebyl načten.",12,secondary))
+        if(syncErrors.isNotEmpty())body.addView(text("Některá data nejsou aktuální: "+syncErrors.entries.joinToString("; "){"${it.key}: ${it.value}"},12,secondary))
+        body.addView(text("Oblíbené nástroje",16,secondary,true))
+        val selected=(Catalog.tools+imported).filter{it.id in favorites()}.distinctBy{it.id};selected.chunked(2).forEach{pair->val r=row(body);pair.forEach{t->val c=linear().apply{background=shape();setPadding(dp(10),dp(8),dp(10),dp(8))};r.addView(c,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)});c.addView(text(t.title,15,fg,true));c.addView(text(t.id,10,secondary));c.setOnClickListener{openTool(t)};c.setOnLongClickListener{toggle(t);true}}}
+        val stats=card(body);stats.addView(text("Statistiky účtu",18,fg,true));val data=cache["stats"];if(data==null){stats.addView(text("Zatím bez dat — použijte obnovení.",13,secondary))}else renderData(stats,data,true)
+        cache["resources"]?.let{val rc=card(body);rc.addView(text("Limity a prostředky",18,fg,true));renderData(rc,it,true)}
+        val info=card(body);info.addView(text("Obecné informace",18,fg,true));cache["account"]?.let{renderData(info,it)}?:info.addView(text(active?.user?:"",14,secondary));val d=cache["domains"];if(d!=null){val dc=card(body);dc.addView(text("Domény",18,fg,true));renderData(dc,d)}
+    }
+    private fun jsonItems(data:Any?,key:String=""):List<JSONObject>{val a=when(data){is JSONArray->data;is JSONObject->data.optJSONArray(key)?:data.optJSONArray("files")?:JSONArray().put(data);else->JSONArray()};return (0 until a.length()).mapNotNull{a.optJSONObject(it)}}
+    private fun renderData(parent:LinearLayout,value:Any?,stats:Boolean=false){
+        when(value){null,JSONObject.NULL->parent.addView(text("Bez dat / operace dokončena.",13,secondary));is JSONArray->{if(value.length()==0)parent.addView(text("Žádné položky.",13,secondary));for(i in 0 until minOf(value.length(),150)){val item=value.opt(i);val c=if(item is JSONObject)card(parent) else parent;renderData(c,item,stats)};if(value.length()>150)parent.addView(text("Zobrazeno prvních 150 položek.",13,secondary))};is JSONObject->{if(stats){val label=value.optString("item",value.optString("name",""));val usage=value.optString("value",value.optString("usage",""));if(label.isNotBlank())parent.addView(text("$label   $usage",15,fg,true));val percent=value.optString("percent").removeSuffix("%").toDoubleOrNull();if(percent!=null){parent.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=percent.toInt().coerceIn(0,100)})}}
+            value.keys().forEach{k->if(!Regex("(?i)password|passwd|secret|token|private.?key|authorization").containsMatchIn(k)){val v=value.opt(k);parent.addView(text("$k: ${if(v is JSONObject||v is JSONArray)v.toString() else v}",13,secondary))}}};else->parent.addView(text(value.toString(),14,fg))}
+    }
+    private fun watch(e:EditText,run:(String)->Unit){e.addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){run(s.toString())};override fun afterTextChanged(s:Editable?){} })}
+    private fun emails(){val p=active?:return;title(body,"E-mailové účty");val search=field(body,"Vyhledat schránku");val r=row(body);r.addView(button("+ Nový e-mail"){emailForm(null,"add_pop")},LinearLayout.LayoutParams(0,-2,1f));r.addView(button("Obnovit"){draw()},LinearLayout.LayoutParams(0,-2,1f));val list=linear();body.addView(list)
+        fun show(query:String){list.removeAllViews();val items=jsonItems(cache["email"]);val filtered=items.filter{it.optString("email",it.optString("login")).contains(query,true)};if(filtered.isEmpty())list.addView(text("Žádné odpovídající schránky.",14,secondary));filtered.forEach{j->val addr=j.optString("email",j.optString("login"));val c=card(list);c.addView(text(addr,17,fg,true));c.addView(text("Využití: ${j.optString("diskused","—")} / ${j.optString("diskquota","—")}",13,secondary));val pct=j.optString("diskusedpercent").removeSuffix("%").toDoubleOrNull();if(pct!=null)c.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=pct.toInt().coerceIn(0,100)});c.setOnClickListener{emailActions(addr)}}}
+        watch(search){show(it)};if(cache.containsKey("email"))show("")
+        task(work={Api(p).call("Email","list_pops_with_disk")},done={cache["email"]=it;persistCache();show(search.text.toString())},failed={list.addView(text(it,14,secondary))})
+    }
+    private fun emailActions(address:String){if(!address.contains('@')){toast("Systémová schránka — změna není nabízena.");return};val actions=arrayOf("Změnit heslo","Změnit kvótu","Pozastavit příjem","Obnovit příjem","Pozastavit odesílání","Obnovit odesílání","Smazat schránku");val fs=arrayOf("passwd_pop","edit_pop_quota","suspend_incoming","unsuspend_incoming","suspend_outgoing","unsuspend_outgoing","delete_pop");AlertDialog.Builder(this).setTitle(address).setItems(actions){_,i->if(i<2)emailForm(address,fs[i])else{val p=active?:return@setItems;confirm("${actions[i]}: $address? ${if(i==6)"E-maily mohou být trvale odstraněny." else ""}"){val params=if(i==6)mapOf("email" to address.substringBefore('@'),"domain" to address.substringAfter('@'))else mapOf("email" to address);mutate(p,"Email",fs[i],params)}}}.show()}
+    private fun emailForm(address:String?,fn:String){val p=active?:return;val layout=linear().apply{setPadding(dp(18),dp(12),dp(18),dp(12))};val mail=field(layout,"Název schránky",address?.substringBefore('@')?:"");val domain=field(layout,"Doména",address?.substringAfter('@')?:"");if(address!=null){mail.isEnabled=false;domain.isEnabled=false};val password=if(fn!="edit_pop_quota")field(layout,"Nové heslo","",true) else null;val quota=if(fn!="passwd_pop")field(layout,"Kvóta v MB (0 = neomezeně)","1024")else null
+        AlertDialog.Builder(this).setTitle(if(address==null)"Nová schránka" else "Upravit $address").setView(layout).setNegativeButton("Zrušit",null).setPositiveButton("Pokračovat"){_,_->val params=mutableMapOf("email" to mail.text.toString().trim(),"domain" to domain.text.toString().trim());if(params.values.any{it.isBlank()}||password?.text?.isBlank()==true||quota?.text?.toString()?.toIntOrNull()?.let{it<0}==true||(quota!=null&&quota.text.toString().toIntOrNull()==null)){toast("Vyplňte všechny údaje a platnou kvótu.");return@setPositiveButton};password?.let{params["password"]=it.text.toString()};quota?.let{params["quota"]=it.text.toString()};confirm("Provést změnu pro ${params["email"]}@${params["domain"]}?"){mutate(p,"Email",fn,params)}}.show()
+    }
+    private fun mutate(p:Profile,m:String,f:String,params:Map<String,String>,legacy:Boolean=false){
+        if(active?.id!=p.id){toast("Aktivní profil se změnil. Operace nebyla odeslána.");return}
+        status.text="Provádím změnu…"
+        worker.execute{val result=runCatching{Api(p).call(m,f,params,true,legacy)};runOnUiThread{
+            if(result.isSuccess) vault.clearCache(p.id)
+            if(!isDestroyed&&active?.id==p.id){
+                if(result.isSuccess){resetProfileAfterWrite();toast("Operace potvrzena serverem.");draw();preload()}
+                else{status.text=errorMessage(result.exceptionOrNull()!!);toast(status.text.toString())}
+            }
+        }}
+    }
+    private fun resetProfileAfterWrite(){syncEpoch++;cache.clear();cacheTime=0;syncPending=0;syncErrors.clear()}
+    private fun files(){val p=active?:return;title(body,"Správce souborů");val path=field(body,"Cesta (prázdná = domovský adresář)",dir);val nav=row(body);nav.addView(button("Otevřít"){dir=path.text.toString();draw()},LinearLayout.LayoutParams(0,-2,1f));nav.addView(button("↑ O úroveň výš"){val d=dir.trimEnd('/');dir=if(d.isBlank()||d==home)home else d.substringBeforeLast('/',"");draw()},LinearLayout.LayoutParams(0,-2,1f));val options=row(body);options.addView(button("+ Složka"){simpleInput("Nová složka","Název"){name->if(validFileName(name))confirm("Vytvořit složku $name?"){mutate(p,"Fileman","mkdir",mapOf("path" to dir.ifBlank{"."},"name" to name,"permissions" to "0755"),true)}}},LinearLayout.LayoutParams(0,-2,1f));options.addView(button("Nahrát soubor"){pendingUpload=p to dir.ifBlank{"."};startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},101)},LinearLayout.LayoutParams(0,-2,1f));addButton(body,"+ Nový soubor"){simpleInput("Nový soubor","Název"){name->if(validFileName(name))confirm("Vytvořit soubor $name?"){mutate(p,"Fileman","mkfile",mapOf("path" to dir.ifBlank{"."},"name" to name,"permissions" to "0644"),true)}}};addButton(body,if(hidden)"Skrýt skryté soubory" else "Zobrazit skryté soubory"){hidden=!hidden;draw()};val list=linear();body.addView(list)
+        val params=mutableMapOf("show_hidden" to if(hidden)"1" else "0","include_mime" to "1","include_permissions" to "1");if(dir.isNotBlank())params["dir"]=dir
+        task(work={Api(p).call("Fileman","list_files",params)},done={data->val items=jsonItems(data,"files");if(items.isEmpty())list.addView(text("Prázdný adresář.",14,secondary));items.sortedWith(compareBy<JSONObject>{if(isDirectory(it))0 else 1}.thenBy{it.optString("file",it.optString("name"))}).forEach{j->val name=j.optString("file",j.optString("name",j.optString("fullpath").substringAfterLast('/')));if(name.isBlank()||name=="."||name=="..")return@forEach;val full=j.optString("fullpath",if(dir.isBlank())name else "${dir.trimEnd('/')}/$name");val folder=isDirectory(j);val c=card(list);c.addView(text((if(folder)"▸  " else "·  ")+name,16,fg,true));c.addView(text("${j.optString("size","")}  ${j.optString("permissions","")}",12,secondary));c.setOnClickListener{if(folder){dir=full;draw()}else fileActions(p,full,name,j)};c.setOnLongClickListener{fileActions(p,full,name,j);true}}},failed={list.addView(text(it,14,secondary))})
+    }
+    private fun isDirectory(j:JSONObject)=j.optString("type").lowercase() in listOf("dir","directory","folder") || j.optString("mimetype")=="httpd/unix-directory"
+    private fun validFileName(s:String):Boolean{val ok=s.isNotBlank()&&s!="."&&s!=".."&&s.none{it=='/'||it=='\\'||it=='\n'||it=='\r'||it=='|' };if(!ok)toast("Neplatný název.");return ok}
+    private fun simpleInput(title:String,label:String,value:String="",on:(String)->Unit){val l=linear().apply{setPadding(dp(18),dp(12),dp(18),dp(12))};val e=field(l,label,value);AlertDialog.Builder(this).setTitle(title).setView(l).setNegativeButton("Zrušit",null).setPositiveButton("Pokračovat"){_,_->on(e.text.toString())}.show()}
+    private fun fileOperation(p:Profile,op:String,full:String,dest:String?=null,metadata:String?=null){
+        try{val params=FilePaths.operation(op,full,home,dest,metadata);confirm("$op: $full"+(dest?.let{" → $it"}?:"")+(metadata?.let{" ($it)"}?:"")+"\nServer: ${p.name}. Změna může přepsat existující data."){mutate(p,"Fileman","fileop",params,true)}}catch(e:Exception){toast(errorMessage(e))}
+    }
+    private fun fileActions(p:Profile,full:String,name:String,j:JSONObject){
+        val options=mutableListOf("Přejmenovat","Kopírovat","Přesunout","Změnit oprávnění (CHMOD)","Komprimovat ZIP","Přesunout do koše")
+        if(!isDirectory(j)){options.add(0,"Otevřít textový editor");options.add(1,"Stáhnout jako text");if(name.lowercase().endsWith(".zip")||name.lowercase().endsWith(".tar.gz"))options.add("Rozbalit archiv")}
+        AlertDialog.Builder(this).setTitle(name).setItems(options.toTypedArray()){_,i->when(options[i]){
+            "Otevřít textový editor"->readText(p,full,name,false)
+            "Stáhnout jako text"->readText(p,full,name,true)
+            "Přejmenovat"->simpleInput("Přejmenovat","Nový název",name){new->if(validFileName(new)){val dest=full.substringBeforeLast('/',"").let{if(it.isBlank())new else "$it/$new"};fileOperation(p,"rename",full,dest)}}
+            "Kopírovat","Přesunout"->simpleInput(options[i],"Cílová cesta relativní k home"){dest->fileOperation(p,if(options[i]=="Kopírovat")"copy" else "move",full,dest)}
+            "Změnit oprávnění (CHMOD)"->simpleInput("Oprávnění","Oktalová hodnota","0644"){mode->fileOperation(p,"chmod",full,metadata=mode)}
+            "Komprimovat ZIP"->fileOperation(p,"compress",full)
+            "Rozbalit archiv"->fileOperation(p,"extract",full)
+            "Přesunout do koše"->fileOperation(p,"trash",full)
+        }}.show()
+    }
+    private fun readText(p:Profile,full:String,name:String,download:Boolean){val parent=full.substringBeforeLast('/',dir.ifBlank{"."});task(work={val result=Api(p).call("Fileman","get_file_content",mapOf("dir" to parent,"file" to name,"to_charset" to "utf-8"));val j=result as? JSONObject ?: error("Soubor nelze otevřít jako text.");if(!j.has("content")||j.isNull("content"))error("Server neposkytl textový obsah.");j.getString("content")},done={content->if(download){pendingText=p to content;startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,name)},102)}else{val l=linear();val edit=field(l,"$parent/$name",content,false,true);edit.typeface=Typeface.MONOSPACE;edit.minLines=12;val scroll=ScrollView(this);scroll.addView(l);AlertDialog.Builder(this).setTitle("Textový editor").setView(scroll).setNegativeButton("Zrušit",null).setPositiveButton("Uložit"){_,_->confirm("Přepsat $full? Doporučujeme předem zálohovat."){mutate(p,"Fileman","save_file_content",mapOf("dir" to parent,"file" to name,"content" to edit.text.toString(),"from_charset" to "utf-8","to_charset" to "utf-8"))}}.show()}})}
+    private fun tools(){title(body,"Všechny nástroje");val search=field(body,"Vyhledat nástroj nebo API");val buttons=row(body);buttons.addView(button("API konzole"){console()},LinearLayout.LayoutParams(0,-2,1f));buttons.addView(button("Import OpenAPI"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},103)},LinearLayout.LayoutParams(0,-2,1f));addButton(body,"Diagnostika API (pouze čtení)"){diagnostics()};addButton(body,"Oficiální cPanel API dokumentace"){startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://api.docs.cpanel.net/")))};val list=linear();body.addView(list)
+        fun show(q:String){list.removeAllViews();(Catalog.tools+imported).distinctBy{it.id}.filter{(it.title+" "+it.id+" "+it.group).contains(q,true)}.groupBy{it.group}.forEach{(group,items)->list.addView(text(group,19,secondary,true));items.forEach{t->val c=card(list);val r=row(c);val label=linear();r.addView(label,LinearLayout.LayoutParams(0,-2,1f));label.addView(text(t.title,16,fg,true));label.addView(text(t.id+(if(t.legacy)" · API 2" else " · UAPI"),11,secondary));label.setOnClickListener{openTool(t)};r.addView(button(if(t.id in favorites())"★" else "☆"){toggle(t)})}}}
+        watch(search){show(it)};show("")
+    }
+    private fun diagnostics(){val p=active?:return
+        val probes=Catalog.probes
+        task(label="Ověřuji ${probes.size} API funkcí…",work={val lines=mutableListOf<String>();var ok=0
+            for(probe in probes){val outcome=runCatching{Api(p).call(probe.module,probe.function,probe.params)}
+                if(outcome.isSuccess){ok++;lines.add("OK  ${probe.module}/${probe.function}")}
+                else {val e=outcome.exceptionOrNull()!!;lines.add("NEOVĚŘENO  ${probe.module}/${probe.function}: ${errorMessage(e)}");if(e is java.io.IOException || errorMessage(e).contains("HTTP 401") || errorMessage(e).contains("HTTP 403"))break}
+            };"Úspěšné: $ok / ${probes.size}\nProvedeno: ${lines.size}\n\n"+lines.joinToString("\n")
+        },done={report->AlertDialog.Builder(this).setTitle("Diagnostika • ${p.name}").setMessage(report).setPositiveButton("Zavřít",null).show()})
+    }
+    private fun openTool(t:Tool){when(t.id){"Email/list_pops_with_disk"->{page=1;draw()};"Fileman/list_files"->{page=2;draw()};else->console(t)}}
+    private fun console(t:Tool?=null){val p=active?:return;val l=linear().apply{setPadding(dp(16),dp(10),dp(16),dp(10))};l.addView(text("API konzole • ${p.name}",14,secondary));val m=field(l,"Modul",t?.module?:"");val f=field(l,"Funkce",t?.function?:"");val legacy=CheckBox(this).apply{text="cPanel API 2 (legacy)";setTextColor(fg);isChecked=t?.legacy?:false};l.addView(legacy)
+        val form=linkedMapOf<String,EditText>();t?.fields?.split(',')?.filter{it.isNotBlank()}?.forEach{k->form[k]=field(l,k,if(t.id=="StatsBar/get_stats"&&k=="display")Catalog.stats else "",Regex("(?i)pass|secret|token|key").containsMatchIn(k))}
+        val extra=field(l,"Další parametry (JSON objekt)","{}",false,true);val write=CheckBox(this).apply{text="POST (změna / citlivé parametry)";setTextColor(fg);isChecked=t?.write?:true};l.addView(write);l.addView(text("Před každým voláním potvrďte skutečný endpoint. Některé funkce závisí na verzi, oprávněních a pluginech serveru. API konzole nezobrazuje přístupový token.",13,secondary));val scroll=ScrollView(this);scroll.addView(l)
+        AlertDialog.Builder(this).setTitle(t?.title?:"Vlastní API požadavek").setView(scroll).setNegativeButton("Zrušit",null).setPositiveButton("Připravit"){_,_->try{val module=Endpoint.checkName(m.text.toString().trim());val fn=Endpoint.checkName(f.text.toString().trim());val obj=JSONObject(extra.text.toString());val params=linkedMapOf<String,String>();form.forEach{(k,v)->if(v.text.isNotEmpty())params[k]=v.text.toString()};obj.keys().forEach{k->val v=obj.get(k);params[k]=if(v is JSONObject||v is JSONArray)v.toString() else v.toString()};require(params.keys.none{it.startsWith("cpanel_jsonapi_")}){"Rezervovaný parametr."};val post=write.isChecked||t?.write==true||params.keys.any{Regex("(?i)pass|secret|token|content|key").containsMatchIn(it)};confirm("Server: ${p.url}\n${if(post)"POST" else "GET"} ${if(legacy.isChecked)"API 2" else "UAPI"} $module/$fn\nOperace může změnit hosting. Pokračovat?"){task(label="Volám $module/$fn…",work={Api(p).call(module,fn,params,post,legacy.isChecked)},done={result->if(post){resetProfileAfterWrite();vault.clearCache(p.id);preload()};resultDialog("$module/$fn",result)})}}catch(e:Exception){toast("Neplatné parametry: ${errorMessage(e)}")}}.show()
+    }
+    private fun resultDialog(title:String,value:Any?){val l=linear().apply{setPadding(dp(14),dp(10),dp(14),dp(10))};renderData(l,value);val scroll=ScrollView(this);scroll.addView(l);AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("Zavřít",null).show()}
+    private fun importSchema(uri:Uri){task(label="Načítám OpenAPI…",work={val raw=contentResolver.openInputStream(uri)?.use{Api.bounded(it,20*1024*1024)}?:error("Soubor nelze otevřít.");val root=JSONObject(String(raw,Charsets.UTF_8));val paths=root.getJSONObject("paths");val list=mutableListOf<Tool>();paths.keys().forEach{path->val parts=path.trim('/').split('/');if(parts.size==2&&parts.all{it.matches(Regex("[A-Za-z][A-Za-z0-9_]*"))}){val item=paths.getJSONObject(path);val op=item.optJSONObject("get")?:item.optJSONObject("post");if(op!=null){val fields=mutableListOf<String>();val params=op.optJSONArray("parameters")?:JSONArray();for(i in 0 until params.length()){val prm=params.optJSONObject(i)?:continue;if(prm.optString("in")=="query")fields.add(prm.optString("name"))};list.add(Tool("OpenAPI · ${parts[0]}",op.optString("summary",parts[1]),parts[0],parts[1],fields.joinToString(","),true))}}};require(list.isNotEmpty()){"JSON neobsahuje podporované UAPI endpointy."};list},done={imported=it;toast("Importováno ${it.size} endpointů pro tuto relaci.");draw()})}
+    private fun profilesDialog(){val names=profiles.map{it.name+" · "+it.user}+"+ Přidat server";AlertDialog.Builder(this).setTitle("Serverové profily").setItems(names.toTypedArray()){_,i->if(i==profiles.size)profileEditor(null)else{val p=profiles[i];try{vault.save(profiles,p.id);active=p;resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}}.setNegativeButton("Zrušit",null).show()}
+    private fun profileEditor(p:Profile?){val l=linear().apply{setPadding(dp(16),dp(10),dp(16),dp(10))};val scroll=ScrollView(this);scroll.addView(l);val dialog=AlertDialog.Builder(this).setView(scroll).setNegativeButton("Zrušit",null).create();onboarding(l,p){dialog.dismiss()};dialog.show()}
+    private fun settingsDialog(){val choices=arrayOf("Přidat / přepnout server","Upravit aktuální profil","Odebrat aktuální profil","Tmavý režim","Světlý režim","Podle systému","O aplikaci","Zabezpečení (otisk / PIN)","Zamknout a ukončit");AlertDialog.Builder(this).setTitle("Nastavení").setItems(choices){_,i->when(i){0->profilesDialog();1->profileEditor(active);2->{val p=active?:return@setItems;confirm("Odebrat místní profil ${p.name}? Token na serveru zůstane platný."){try{val next=profiles.filterNot{it.id==p.id};vault.save(next,next.firstOrNull()?.id?:"");vault.clearCache(p.id);profiles=next.toMutableList();active=next.firstOrNull();resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}};in 3..5->{settings.edit().putString("theme",listOf("dark","light","system")[i-3]).apply();dark=when(i){3->true;4->false;else->(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES};draw()};6->AlertDialog.Builder(this).setTitle("STRÁNKY.DEV PANEL").setMessage("0.0.1.0b · Beta\nMichal Holcr\nhttps://stranky.dev\ndevelopers@stranky.dev\n\nNativní Android klient cPanel UAPI.").setPositiveButton("OK",null).show();7->securitySettings();8->{if(lockEnabled)finishAndRemoveTask()else securitySettings()}}}.show()}
+    @Deprecated("Legacy activity result used for compatibility") override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(!unlocked)return;val uri=data?.data;if(resultCode!=RESULT_OK||uri==null){pendingUpload=null;pendingText=null;return};when(requestCode){101->{val pending=pendingUpload;pendingUpload=null;if(pending==null||pending.first.id!=active?.id)return;val(p,d)=pending;var name="upload";contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())name=it.getString(0)};if(!validFileName(name))return;confirm("Nahrát $name do $d na ${p.name}? Soubor může přepsat existující položku."){task(label="Nahrávám…",work={contentResolver.openInputStream(uri)?.use{Api(p).upload(d,name,it)}?:error("Soubor nelze otevřít.")},done={toast("Nahráno.");draw()})}};102->{val pending=pendingText;pendingText=null;if(pending==null||pending.first.id!=active?.id)return;task(label="Ukládám do telefonu…",work={contentResolver.openOutputStream(uri,"wt")?.use{it.write(pending.second.toByteArray(Charsets.UTF_8))}?:error("Soubor nelze uložit.")},done={toast("Text uložen.")})};103->importSchema(uri)}}
+}
