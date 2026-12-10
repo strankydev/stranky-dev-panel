@@ -1,6 +1,6 @@
-# STRÁNKY.DEV PANEL · 1.0.4.0 · R8 (kandidát)
+# STRÁNKY.DEV PANEL · 1.0.5.0 · R9 (kandidát)
 
-Revize 8: WordPress WebView, webová relace a diagnostika, zachovaný biometrický zámek. Rozpracovaný nativní Android klient cPanelu. Toto je zdrojový projekt beta verze, nikoli sestavený APK. Android 8.0+ (API 26), compile/target SDK 35, Kotlin 2.0.21, AGP 8.7.3, JDK 17. V první betě používáme nativní Android Views a HTTPSURLConnection místo doporučeného Compose/Retrofit; šifrovanou cache místo Room. Zachováváme původní sekce a barvy ze specifikace.
+Revize 9: kontrola nové verze při spuštění s upozorněním, WordPress WebView, webová relace a diagnostika, zachovaný biometrický zámek. Rozpracovaný nativní Android klient cPanelu. Toto je zdrojový projekt beta verze, nikoli sestavený APK. Android 8.0+ (API 26), compile/target SDK 35, Kotlin 2.0.21, AGP 8.7.3, JDK 17. V první betě používáme nativní Android Views a HTTPSURLConnection místo doporučeného Compose/Retrofit; šifrovanou cache místo Room. Zachováváme původní sekce a barvy ze specifikace.
 
 ## Sestavení
 

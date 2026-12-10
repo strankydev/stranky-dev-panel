@@ -118,7 +118,39 @@ class MainActivity: FragmentActivity() {
         unlocked=true
         vault=Vault(this)
         try { val (p,id)=vault.load(); profiles=p.toMutableList(); active=p.find { it.id==id } ?: p.firstOrNull() } catch(e:Exception) { vaultHealthy=false; Toast.makeText(this,"Šifrované profily se nepodařilo otevřít. Původní data nebyla smazána.",Toast.LENGTH_LONG).show() }
-        restoreCache(); draw(); if(active!=null) preload()
+        restoreCache(); draw(); if(active!=null) preload(); checkForUpdate()
+    }
+
+    private var updateChecked = false
+    private var updateDismissed = false
+
+    /** Kontrola nové verze při spuštění: tiše, jen když je novější verze, ukáže upozornění. */
+    private fun checkForUpdate(manual: Boolean = false) {
+        if (updateChecked && !manual) return
+        updateChecked = true
+        val current = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.4.0" } catch (_: Exception) { "1.0.4.0" }
+        worker.execute {
+            val release = try { UpdateCheck.latest() } catch (_: Exception) { null }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (release == null) {
+                    if (manual) toast("Aktualizaci se nepodařilo zkontrolovat. Zkuste to později.")
+                    return@runOnUiThread
+                }
+                if (!UpdateCheck.isNewer(release.version, current)) {
+                    if (manual) toast("Máte nejnovější verzi $current.")
+                    return@runOnUiThread
+                }
+                if (updateDismissed && !manual) return@runOnUiThread
+                val notes = release.notes.take(500)
+                AlertDialog.Builder(this).setTitle("Nová verze STRÁNKY.DEV PANEL")
+                    .setMessage("Je k dispozici verze ${release.version} (nyní máte $current).\n\n$notes")
+                    .setNegativeButton("Připomenout později") { _, _ -> updateDismissed = true }
+                    .setNeutralButton("Zavřít", null)
+                    .setPositiveButton("Stáhnout") { _, _ -> openLink(release.url) }
+                    .show()
+            }
+        }
     }
     private fun drawLock(){
         val screen=linear().apply{gravity=Gravity.CENTER;setPadding(dp(24),dp(24),dp(24),dp(24))}
@@ -187,7 +219,8 @@ class MainActivity: FragmentActivity() {
         addButton(body,"← Zpět"){leaveAbout()};title(body,"O aplikaci")
         val intro=card(body);iconHeading(intro,"STRÁNKY.DEV PANEL",R.drawable.ic_info,20)
         val version=try{packageManager.getPackageInfo(packageName,0).versionName?:"1.0.4.0"}catch(_:Exception){"1.0.4.0"}
-        intro.addView(text("Verze $version • R8 • WordPress WebView",14,blue,true));intro.addView(text("Nativní Android aplikace pro vzdálenou správu hostingových účtů cPanel pomocí UAPI, API 2, Softaculous a webového WP Toolkit.",14,secondary))
+        intro.addView(text("Verze $version • R9 • WordPress WebView",14,blue,true));intro.addView(text("Nativní Android aplikace pro vzdálenou správu hostingových účtů cPanel pomocí UAPI, API 2, Softaculous a webového WP Toolkit.",14,secondary))
+        addButton(intro,"Zkontrolovat aktualizace"){checkForUpdate(manual=true)}
         val authors=card(body);iconHeading(authors,"Autoři a vývoj",R.drawable.ic_user);authors.addView(text("Michal Holcr",17,fg,true));authors.addView(text("Vývojář / vlastník • STRÁNKY.DEV",14,secondary));authors.addView(text("Vývoj s asistencí ChatGPT (OpenAI).",13,secondary));linkButton(authors,"Web STRÁNKY.DEV",R.drawable.ic_globe,"https://stranky.dev/")
         val support=card(body);supportLinks(support)
         val libraries=card(body);iconHeading(libraries,"Použité knihovny",R.drawable.ic_code)
@@ -953,6 +986,6 @@ class MainActivity: FragmentActivity() {
             if(unlocked&&page==5){body.removeAllViews();serviceStatus()}
         }}
     }
-    private fun settingsDialog(){val choices=arrayOf("Přidat / přepnout server","Upravit aktuální profil","Odebrat aktuální profil","Tmavý režim","Světlý režim","Podle systému","O aplikaci","Zabezpečení (otisk / PIN)","Zamknout a ukončit",if(animated)"Vypnout animované pozadí" else "Zapnout animované pozadí","Stav služeb","Kontakt a podpora");AlertDialog.Builder(this).setTitle("Nastavení").setItems(choices){_,i->when(i){0->profilesDialog();1->profileEditor(active);2->{val p=active?:return@setItems;confirm("Odebrat místní profil ${p.name}? Token na serveru zůstane platný."){try{val next=profiles.filterNot{it.id==p.id};vault.save(next,next.firstOrNull()?.id?:"");vault.clearCache(p.id);profiles=next.toMutableList();active=next.firstOrNull();resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}};in 3..5->{settings.edit().putString("theme",listOf("dark","light","system")[i-3]).apply();dark=when(i){3->true;4->false;else->(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES};draw()};6->showAbout();7->securitySettings();8->{if(lockEnabled)finishAndRemoveTask()else securitySettings()};9->{settings.edit().putBoolean("animated_background",!animated).apply();draw()};10->showExtra(5);11->showExtra(6)}}.show()}
+    private fun settingsDialog(){val choices=arrayOf("Přidat / přepnout server","Upravit aktuální profil","Odebrat aktuální profil","Tmavý režim","Světlý režim","Podle systému","O aplikaci","Zabezpečení (otisk / PIN)","Zamknout a ukončit",if(animated)"Vypnout animované pozadí" else "Zapnout animované pozadí","Stav služeb","Kontakt a podpora","Zkontrolovat aktualizace");AlertDialog.Builder(this).setTitle("Nastavení").setItems(choices){_,i->when(i){12->checkForUpdate(manual=true);0->profilesDialog();1->profileEditor(active);2->{val p=active?:return@setItems;confirm("Odebrat místní profil ${p.name}? Token na serveru zůstane platný."){try{val next=profiles.filterNot{it.id==p.id};vault.save(next,next.firstOrNull()?.id?:"");vault.clearCache(p.id);profiles=next.toMutableList();active=next.firstOrNull();resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}};in 3..5->{settings.edit().putString("theme",listOf("dark","light","system")[i-3]).apply();dark=when(i){3->true;4->false;else->(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES};draw()};6->showAbout();7->securitySettings();8->{if(lockEnabled)finishAndRemoveTask()else securitySettings()};9->{settings.edit().putBoolean("animated_background",!animated).apply();draw()};10->showExtra(5);11->showExtra(6)}}.show()}
     @Deprecated("Legacy activity result used for compatibility") override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(!unlocked)return;val uri=data?.data;if(resultCode!=RESULT_OK||uri==null){pendingUpload=null;pendingText=null;return};when(requestCode){101->{val pending=pendingUpload;pendingUpload=null;if(pending==null||pending.first.id!=active?.id)return;val(p,d)=pending;var name="upload";contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())name=it.getString(0)};if(!validFileName(name))return;confirm("Nahrát $name do $d na ${p.name}? Soubor může přepsat existující položku."){task(label="Nahrávám…",work={contentResolver.openInputStream(uri)?.use{Api(p).upload(d,name,it)}?:error("Soubor nelze otevřít.")},done={toast("Nahráno.");draw()})}};102->{val pending=pendingText;pendingText=null;if(pending==null||pending.first.id!=active?.id)return;task(label="Ukládám do telefonu…",work={contentResolver.openOutputStream(uri,"wt")?.use{it.write(pending.second.toByteArray(Charsets.UTF_8))}?:error("Soubor nelze uložit.")},done={toast("Text uložen.")})};103->importSchema(uri)}}
 }

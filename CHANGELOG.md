@@ -1,5 +1,11 @@
 # CHANGELOG – STRÁNKY.DEV PANEL
 
+## [1.0.5.0] – R9 – 2026-12-10 (kandidát)
+
+- Kontrola nové verze při spuštění: aplikace se podívá na GitHub Releases a když je novější verze, ukáže upozornění s odkazem ke stažení. Ruční kontrola je v Nastavení a v O aplikaci.
+- Kontrola je jen čtení, nic nestahuje ani neinstaluje sama. Bez sítě nebo bez vydaného releasu se tiše nic nestane.
+- Android build a živý test zatím neprovedeny.
+
 ## [1.0.4.0] – R8 – 2026-12-10 (kandidát)
 - Interní WebView pro WP Toolkit, Softaculous WordPress Manager a cPanel.
 - Přihlášení přes cPanel nebo vložený WHM SSO odkaz; zachování cpsess a cookies v relaci.
