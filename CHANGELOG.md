@@ -1,5 +1,12 @@
 # CHANGELOG – STRÁNKY.DEV PANEL
 
+## [1.0.3.0] – R7 – 2026-12-10 (kandidát)
+- Samostatný webový vstup WP Toolkit a náhradní přístup přes cPanel.
+- Ruční otevření HTTPS WordPress Admin nezávisle na Softaculous.
+- Čtecí diagnostika cPanel Features; nativní seznam Softaculous se načítá na vyžádání.
+- Aktualizace verze aplikace, README a názvu CI artefaktu.
+- Živý test WP Toolkit a Android sestavení jsou nutné před vydáním.
+
 ## [1.0.2.0] – R6 – 2026-12-10
 - WP Engine (`8445a44d`).
 

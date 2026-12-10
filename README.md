@@ -1,6 +1,6 @@
-# STRÁNKY.DEV PANEL · 0.0.1.0b
+# STRÁNKY.DEV PANEL · 1.0.3.0 · R7 (kandidát)
 
-Revize 2: volitelný biometrický zámek. Rozpracovaný nativní Android klient cPanelu. Toto je zdrojový projekt beta verze, nikoli sestavený APK. Android 8.0+ (API 26), compile/target SDK 35, Kotlin 2.0.21, AGP 8.7.3, JDK 17. V první betě používáme nativní Android Views a HTTPSURLConnection místo doporučeného Compose/Retrofit; šifrovanou cache místo Room. Zachováváme čtyři sekce a barvy ze specifikace.
+Revize 7: WordPress webový přístup a diagnostika, zachovaný biometrický zámek. Rozpracovaný nativní Android klient cPanelu. Toto je zdrojový projekt beta verze, nikoli sestavený APK. Android 8.0+ (API 26), compile/target SDK 35, Kotlin 2.0.21, AGP 8.7.3, JDK 17. V první betě používáme nativní Android Views a HTTPSURLConnection místo doporučeného Compose/Retrofit; šifrovanou cache místo Room. Zachováváme původní sekce a barvy ze specifikace.
 
 ## Sestavení
 
@@ -11,13 +11,21 @@ Revize 2: volitelný biometrický zámek. Rozpracovaný nativní Android klient 
 
 Alternativa bez Android Studia: nahrajte obsah projektu včetně skryté složky `.github` do GitHub repozitáře, otevřete Actions → Android beta APK → Run workflow. Workflow nainstaluje SDK a Gradle, spustí testy a při úspěchu publikuje APK jako artifact. Workflow zatím nebylo spuštěno.
 
+## WordPress (R7)
+
+- WP Toolkit: samostatný webový vstup v systémovém prohlížeči; přihlášení cPanelu podle potřeby. Pokud přímá cesta nefunguje, otevřete cPanel a vyberte WP Toolkit v sekci Domény.
+- Softaculous: samostatné nativní operace a webový správce, pokud jsou na hostingu dostupné.
+- WordPress Admin: ruční HTTPS adresa webu nezávislá na obou správcích.
+- Diagnostika: čtecí UAPI Features/list_features; neprokazuje funkčnost webové relace.
+- WP Toolkit není nativní API integrace ani automatické SSO. Živý test je nutný.
+
 ## Testovací účet
 
 V aplikaci zadejte `cpanel.stranky.dev`, port 2083 (doplní se automaticky), uživatele `demos`, typ API token a aktuální testovací token. Token ani heslo nejsou v projektu. Použijte nově vydaný testovací token. Aplikace nepřijímá neplatné HTTPS certifikáty a nepřeposílá autentizaci při přesměrování. V sekci Nástroje spusťte Diagnostika API (pouze čtení). Výsledky nerozlišují definitivně nepodporované endpointy od chyb parametrů nebo oprávnění.
 
 ## Obsah
 
-- 4 záložky, dodaná PNG ikona, SVG logo načítané z požadované URL s náhradním logotypem při nedostupnosti.
+- 5 záložek, dodaná PNG ikona, SVG logo načítané z požadované URL s náhradním logotypem při nedostupnosti.
 - Více profilů, AES-GCM s Android Keystore, přepínání účtu a vzhledu, oblíbené nástroje.
 - Šifrovaná cache údajů přehledu a schránek pro každý profil; čas posledního uložení a stav synchronizace. Cache není databází Room a neobsahuje obsah souborů.
 - Formuláře pro e-maily; procházení adresářů, textový editor, textový export, multipart upload. Rozšíření: mkdir/mkfile, přejmenování, přesun, kopie, CHMOD, ZIP, extrakce, koš.
