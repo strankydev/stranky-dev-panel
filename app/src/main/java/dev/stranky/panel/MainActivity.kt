@@ -162,7 +162,7 @@ class MainActivity: FragmentActivity() {
     }
     override fun onResume(){super.onResume();visible=true;aurora?.start();webmail?.onResume();timer.removeCallbacks(statusTick);if(unlocked&&page==5)statusTick.run()}
     override fun onPause(){visible=false;aurora?.stop();webmail?.onPause();timer.removeCallbacks(statusTick);super.onPause()}
-    override fun onDestroy(){timer.removeCallbacksAndMessages(null);aurora?.stop();webmailDialog?.dismiss();worker.shutdownNow();super.onDestroy()}
+    override fun onDestroy(){wpPassword=null;timer.removeCallbacksAndMessages(null);aurora?.stop();webmailDialog?.dismiss();worker.shutdownNow();super.onDestroy()}
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun linear(vertical:Boolean=true)=LinearLayout(this).apply { orientation=if(vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
     private fun shape(color:Int=surface, radius:Int=12)=GradientDrawable().apply { setColor(color);cornerRadius=dp(radius).toFloat();setStroke(dp(1),border) }
@@ -186,8 +186,8 @@ class MainActivity: FragmentActivity() {
     private fun about(){
         addButton(body,"← Zpět"){leaveAbout()};title(body,"O aplikaci")
         val intro=card(body);iconHeading(intro,"STRÁNKY.DEV PANEL",R.drawable.ic_info,20)
-        val version=try{packageManager.getPackageInfo(packageName,0).versionName?:"0.0.1.0b-r5"}catch(_:Exception){"0.0.1.0b-r5"}
-        intro.addView(text("Verze $version • Beta",14,blue,true));intro.addView(text("Nativní Android aplikace pro vzdálenou správu hostingových účtů cPanel pomocí UAPI a API 2.",14,secondary))
+        val version=try{packageManager.getPackageInfo(packageName,0).versionName?:"1.0.2.0"}catch(_:Exception){"1.0.2.0"}
+        intro.addView(text("Verze $version • R6 • WP Engine",14,blue,true));intro.addView(text("Nativní Android aplikace pro vzdálenou správu hostingových účtů cPanel pomocí UAPI, API 2 a Softaculous.",14,secondary))
         val authors=card(body);iconHeading(authors,"Autoři a vývoj",R.drawable.ic_user);authors.addView(text("Michal Holcr",17,fg,true));authors.addView(text("Vývojář / vlastník • STRÁNKY.DEV",14,secondary));authors.addView(text("Vývoj s asistencí ChatGPT (OpenAI).",13,secondary));linkButton(authors,"Web STRÁNKY.DEV",R.drawable.ic_globe,"https://stranky.dev/")
         val support=card(body);supportLinks(support)
         val libraries=card(body);iconHeading(libraries,"Použité knihovny",R.drawable.ic_code)
@@ -227,19 +227,20 @@ class MainActivity: FragmentActivity() {
             controls.addView(iconButton(R.drawable.ic_refresh,"Obnovit přehled"){draw();preload()},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(5)})
             controls.addView(iconButton(R.drawable.ic_settings,"Nastavení"){settingsDialog()},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(5)})
         }
-        status=text(if(active==null)"0.0.1.0b R5  •  Připojení k hostingu" else "",12,secondary)
+        status=text(if(active==null)"1.0.2.0 · WP Engine  •  Připojení k hostingu" else "",12,secondary)
         root.addView(status)
         val scroll=ScrollView(this).apply{isFillViewport=true};body=linear();scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         if(page==4){about();return}
         if(page==5){serviceStatus();if(visible)statusTick.run();return}
         if(page==6){addButton(body,"← Zpět"){leaveAbout()};supportLinks(body);return}
         if(active==null){ if(vaultHealthy) onboarding(body) else body.addView(text("Úložiště nelze otevřít. Kvůli ochraně původních profilů je ukládání zablokováno.",15,fg));addButton(body,"O aplikaci"){showAbout()};addButton(body,"Stav služeb"){showExtra(5)};addButton(body,"Kontakt a podpora"){showExtra(6)};return }
-        when(page){0->dashboard();1->emails();2->files();else->tools()}
-        val nav=row(root);listOf("Přehled" to R.drawable.ic_dashboard,"E-maily" to R.drawable.ic_mail,"Soubory" to R.drawable.ic_folder,"Nástroje" to R.drawable.ic_grid).forEachIndexed{i,(label,icon)->
-            val item=linear().apply{gravity=Gravity.CENTER;background=shape(if(i==page)surface else bg);minimumHeight=dp(58);isClickable=true;isFocusable=true;contentDescription=label;isSelected=i==page;setOnClickListener{page=i;draw()}}
-            val tint=if(i==page)blue else secondary
+        when(page){0->dashboard();1->emails();2->files();7->wordpress();else->tools()}
+        val nav=row(root);listOf("Přehled" to R.drawable.ic_dashboard,"E-maily" to R.drawable.ic_mail,"Soubory" to R.drawable.ic_folder,"WordPress" to R.drawable.ic_wordpress,"Nástroje" to R.drawable.ic_grid).forEachIndexed{i,(label,icon)->
+            val target=if(i==3)7 else if(i==4)3 else i
+            val item=linear().apply{gravity=Gravity.CENTER;background=shape(if(target==page)surface else bg);minimumHeight=dp(58);isClickable=true;isFocusable=true;contentDescription=label;isSelected=target==page;setOnClickListener{page=target;draw()}}
+            val tint=if(target==page)blue else secondary
             item.addView(iconView(icon,tint),LinearLayout.LayoutParams(dp(23),dp(23)))
-            item.addView(text(label,11,tint,i==page).apply{gravity=Gravity.CENTER;setPadding(0,dp(3),0,0)})
+            item.addView(text(label,10,tint,target==page).apply{gravity=Gravity.CENTER;setPadding(0,dp(3),0,0)})
             nav.addView(item,LinearLayout.LayoutParams(0,dp(60),1f).apply{marginEnd=dp(3)})
         }
     }
@@ -293,7 +294,7 @@ class MainActivity: FragmentActivity() {
             }catch(e:Exception){toast(errorMessage(e))}
         };parent.addView(text("Token vytvoříte v cPanelu → Security → Manage API Tokens. HTTPS je povinné; neplatné certifikáty nejsou přijímány.",13,secondary))
     }
-    private fun resetProfile(){syncEpoch++;cache.clear();cacheTime=0;syncPending=0;syncErrors.clear();dir="";home="";pendingUpload=null;pendingText=null}
+    private fun resetProfile(){wpPassword=null;wpSites=null;wpProblem=null;wpAttempted=false;syncEpoch++;cache.clear();cacheTime=0;syncPending=0;syncErrors.clear();dir="";home="";pendingUpload=null;pendingText=null}
     private fun restoreCache(){val p=active?:return;try{val j=vault.loadCache(p.id)?:return;cacheTime=j.optLong("timestamp");j.keys().forEach{k->if(k!="timestamp")cache[k]=j.opt(k).takeUnless{it==JSONObject.NULL}};updateHome(cache["account"])}catch(_:Exception){vault.clearCache(p.id)}}
     private fun persistCache(){val p=active?:return;try{vault.saveCache(p.id,cache);cacheTime=System.currentTimeMillis()}catch(_:Exception){/* RAM data remain usable */}}
     private fun updateHome(result:Any?){if(result is JSONObject){home=result.optString("homedir",result.optString("home",""));if(dir.isEmpty())dir=home}}
@@ -375,6 +376,7 @@ class MainActivity: FragmentActivity() {
         val info=card(body);iconHeading(info,"Hostingový účet",R.drawable.ic_user);infoLine(info,"Uživatel",active?.user.orEmpty());infoLine(info,"Hlavní doména",mainDomain().ifBlank{"Není k dispozici"});addButton(info,"Podrobnosti"){accountDetails()}
         val usage=card(body);iconHeading(usage,"Využití hostingu",R.drawable.ic_activity);metric(usage,"Disk",stat("diskusage"));metric(usage,"E-maily",stat("emailaccounts"),false);metric(usage,"Databáze",stat("sqldatabases"),false);addButton(usage,"Podrobnosti"){usageDetails()}
         val quick=row(body);quick.addView(button("Stav služeb"){showExtra(5)}.apply{decorate(this,R.drawable.ic_activity)},LinearLayout.LayoutParams(0,-2,1f));quick.addView(button("Podpora"){showExtra(6)}.apply{decorate(this,R.drawable.ic_mail)},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
+        addButton(body,"WordPress · WP Engine"){page=7;draw()}
         body.addView(text("Oblíbené nástroje",16,secondary,true))
         val selected=(Catalog.tools+imported).filter{it.id in favorites()}.distinctBy{it.id};selected.chunked(2).forEach{pair->val r=row(body);pair.forEach{t->val c=linear().apply{background=shape();setPadding(dp(12),dp(12),dp(12),dp(12))};r.addView(c,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)});c.addView(iconView(toolIcon(t)),LinearLayout.LayoutParams(dp(28),dp(28)));c.addView(text(t.title,15,fg,true));c.minimumHeight=dp(90);c.isFocusable=true;c.contentDescription=t.title;c.setOnClickListener{openTool(t)};c.setOnLongClickListener{toggle(t);true}}}
     }
@@ -388,6 +390,145 @@ class MainActivity: FragmentActivity() {
         val address=valueOf(j,"email","login");val domain=valueOf(j,"domain")
         return if(address.contains('@')||domain.isBlank())address else "$address@$domain"
     }
+    // WordPress section (page 7). The optional password is kept in RAM only.
+    private var wpPassword:Pair<String,String>?=null
+    private var wpSites:List<WpSite>?=null
+    private var wpProblem:String?=null
+    private var wpAttempted=false
+    private var wpBusy=false
+    private fun wpApi(p:Profile):Softaculous {
+        val password=wpPassword?.takeIf{it.first==p.id}?.second
+        return Softaculous(if(password!=null)p.copy(secret=password,token=false) else p)
+    }
+    private fun wpRefreshView(){if(page==7&&unlocked&&!isDestroyed){body.removeAllViews();wordpress()}}
+    private fun <T> wpRun(label:String,work:(Softaculous)->T,success:(T)->Unit,mutation:Boolean=false){
+        val p=active?:return
+        if(wpBusy){toast("Jiná operace WordPress právě probíhá.");return}
+        val client=wpApi(p);wpBusy=true;wpProblem=null;status.text=label;wpRefreshView()
+        worker.execute{
+            val result=runCatching{work(client)}
+            runOnUiThread{
+                wpBusy=false
+                if(isDestroyed)return@runOnUiThread
+                if(active?.id!=p.id){if(mutation)toast(if(result.isSuccess)"Operace na ${p.name} dokončena." else "Výsledek operace na ${p.name} ověřte ve správci.");wpRefreshView();return@runOnUiThread}
+                result.onSuccess{status.text="Připraveno";success(it)}.onFailure{e->
+                    val msg=errorMessage(e)+(if(mutation)" Ověřte stav ve správci před opakováním." else "")
+                    wpProblem=msg;status.text=msg;toast(msg)
+                }
+                wpRefreshView()
+            }
+        }
+    }
+    private fun wpLoad(){if(wpBusy)return;wpAttempted=true;wpRun("Načítám WordPress…",{it.list()},{wpSites=it})}
+    private fun wpChange(label:String,work:(Softaculous)->Unit){wpRun(label,work,{toast("Softaculous potvrdil dokončení.");wpLoad()},true)}
+    private fun wpPasswordDialog(){
+        val p=active?:return;val l=linear().apply{setPadding(dp(16),dp(10),dp(16),dp(12))}
+        l.addView(text("Některé instalace Softaculous nepřijímají API token. Heslo se použije pouze v této relaci, nebude uloženo do profilu.",14,secondary))
+        val input=field(l,"Heslo cPanel účtu",secret=true)
+        AlertDialog.Builder(this).setTitle("Přihlášení Softaculous").setView(l).setNegativeButton("Zrušit",null).setNeutralButton("Použít profil"){_,_->if(active?.id==p.id&&!wpBusy){wpPassword=null;wpSites=null;wpLoad()}}.setPositiveButton("Přihlásit"){_,_->if(active?.id==p.id&&!wpBusy){val s=input.text.toString();if(s.isNotBlank()){wpPassword=p.id to s;wpSites=null;wpLoad()}else toast("Zadejte heslo.")}}.show()
+    }
+    private fun wordpress(){
+        val p=active?:return
+        title(body,"WordPress")
+        body.addView(text("WP Engine · Softaculous",14,blue,true))
+        val actions=card(body);iconHeading(actions,"Instalace a správa",R.drawable.ic_wordpress)
+        val buttons=row(actions)
+        buttons.addView(button("+ Instalovat"){if(!wpBusy)wpInstall(false) else toast("Probíhá operace.")},LinearLayout.LayoutParams(0,-2,1f))
+        buttons.addView(button("Importovat"){if(!wpBusy)wpInstall(true) else toast("Probíhá operace.")},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
+        addButton(actions,"Otevřít WordPress Manager (web)"){openLink(wpApi(p).managerUrl())}
+        addButton(actions,"Přihlášení Softaculous / použít heslo"){if(!wpBusy)wpPasswordDialog() else toast("Probíhá operace.")}
+        val heading=row(body);heading.addView(text("Moje instalace",19,fg,true),LinearLayout.LayoutParams(0,-2,1f));heading.addView(iconButton(R.drawable.ic_refresh,"Obnovit instalace"){wpLoad()},LinearLayout.LayoutParams(dp(44),dp(44)))
+        if(wpBusy)body.addView(text("Probíhá komunikace se Softaculous…",13,secondary))
+        wpProblem?.let{body.addView(text(it,14,fg))}
+        val sites=wpSites
+        if(sites!=null){
+            body.addView(text("${sites.size} instalací"+(if(wpProblem!=null)" · poslední načtené údaje" else ""),13,secondary))
+            if(sites.isEmpty())body.addView(text("V Softaculous nejsou evidovány žádné instalace WordPress. Existující web lze importovat.",14,secondary))
+            for(site in sites){
+                val c=card(body);iconHeading(c,site.name,R.drawable.ic_wordpress,17)
+                c.addView(text(site.url,14,secondary));c.addView(text("WordPress ${site.version.ifBlank{"verze neuvedena"}}",13,secondary))
+                val r=row(c);r.addView(button("Otevřít web"){openLink(site.url)},LinearLayout.LayoutParams(0,-2,1f));r.addView(button("WP Admin"){if(!wpBusy)wpAdmin(site)},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
+                addButton(c,"Spravovat / podrobnosti"){if(!wpBusy)wpManage(site) else toast("Probíhá operace.")}
+            }
+        }else if(!wpBusy&&wpProblem==null)body.addView(text("Seznam zatím nebyl načten.",14,secondary))
+        if(!wpAttempted&&!wpBusy){body.post{if(page==7&&active?.id==p.id&&!wpBusy&&!wpAttempted)wpLoad()}}
+    }
+    private fun wpInstall(importing:Boolean){
+        val p=active?:return;val l=linear().apply{setPadding(dp(16),dp(8),dp(16),dp(12))}
+        l.addView(text(if(importing)"Přidá existující instalaci do evidence Softaculous." else "Instalace přes HTTPS. Softaculous zkontroluje existující soubory; přepisování není povoleno.",14,secondary))
+        val domain=field(l,"Doména (bez https://)",mainDomain())
+        val dir=field(l,"Adresář (prázdný = kořen)",if(importing)"" else "wp")
+        val name=if(!importing)field(l,"Název webu","Můj WordPress")else null
+        val db=if(!importing)field(l,"Název nové databáze","wp_"+java.util.UUID.randomUUID().toString().take(6))else null
+        val user=if(!importing)field(l,"Uživatelské jméno správce","")else null
+        val password=if(!importing)field(l,"Heslo správce (min. 12 znaků)",secret=true)else null
+        val email=if(!importing)field(l,"E-mail správce")else null
+        val lang=if(!importing)field(l,"Jazyk WordPress (cs nebo en)","cs")else null
+        val scroll=ScrollView(this);scroll.addView(l)
+        val dialog=AlertDialog.Builder(this).setTitle(if(importing)"Import WordPress" else "Nová instalace WordPress").setView(scroll).setNegativeButton("Zrušit",null).setPositiveButton(if(importing)"Importovat" else "Instalovat",null).create()
+        dialog.show();dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            if(active?.id!=p.id||wpBusy){toast("Profil se změnil nebo probíhá jiná operace.");return@setOnClickListener}
+            val d=domain.text.toString().trim();val path=dir.text.toString().trim().trim('/');val n=name?.text?.toString()?.trim().orEmpty();val database=db?.text?.toString()?.trim().orEmpty();val u=user?.text?.toString()?.trim().orEmpty();val pw=password?.text?.toString().orEmpty();val em=email?.text?.toString()?.trim().orEmpty();val language=lang?.text?.toString()?.trim().orEmpty()
+            try{WpRules.target(d,path);if(!importing)require(database.matches(Regex("[A-Za-z0-9_]{1,32}"))&&u.isNotBlank()&&pw.length>=12&&em.contains('@')&&n.isNotBlank()&&language.matches(Regex("[a-z]{2}(?:_[A-Z]{2})?"))){"Zkontrolujte všechny údaje a délku hesla."}}catch(e:IllegalArgumentException){toast(e.message.orEmpty());return@setOnClickListener}
+            confirm("${if(importing)"Importovat" else "Instalovat"} WordPress na https://$d${if(path.isBlank())"/" else "/$path"} v profilu ${p.name}?"){
+                if(active?.id!=p.id||wpBusy){toast("Profil se změnil nebo probíhá jiná operace.");return@confirm}
+                dialog.dismiss();wpChange(if(importing)"Importuji WordPress…" else "Instaluji WordPress…"){api->if(importing)api.importSite(d,path)else api.install(d,path,database,u,pw,em,n,language)}
+            }
+        }
+    }
+    private fun wpAdmin(site:WpSite){
+        val p=active?:return
+        AlertDialog.Builder(this).setTitle("WordPress administrace").setMessage(site.url).setNegativeButton("Zrušit",null).setNeutralButton("Ruční přihlášení"){_,_->if(active?.id==p.id){val uri=java.net.URI(site.url);val clean=java.net.URI("https",null,uri.host,if(uri.scheme=="https")uri.port else -1,uri.path.orEmpty().trimEnd('/')+"/wp-admin/",null,null).toASCIIString();openLink(clean)}}.setPositiveButton("Přihlásit přes SSO"){_,_->if(active?.id==p.id)wpRun("Vytvářím WordPress SSO…",{it.signOn(site)},{url->if(page==7)openLink(url)})}.show()
+    }
+    private fun wpManage(site:WpSite){
+        val p=active?:return
+        val choices=arrayOf("Vytvořit zálohu souborů a databáze","Aktualizovat WordPress","Nastavit automatické aktualizace jádra","Automatické aktualizace pluginů","Automatické aktualizace šablon","WP_DEBUG – zapnout / vypnout","Pluginy","Šablony","Vytvořit staging","Klonovat web","Pokročilá správa v Softaculous")
+        fun operation(label:String,work:(Softaculous)->Unit){confirm("$label\n${site.url}\nProfil: ${p.name}"){if(active?.id==p.id&&!wpBusy)wpChange("Provádím operaci WordPress…",work)else toast("Profil se změnil nebo probíhá operace.")}}
+        fun setting(label:String,key:String,options:Array<String>){AlertDialog.Builder(this).setTitle(label).setItems(options){_,i->operation("$label: ${options[i]}"){it.setting(site,key,i.toString())}}.setNegativeButton("Zrušit",null).show()}
+        AlertDialog.Builder(this).setTitle(site.name).setItems(choices){_,i->when(i){
+            0->operation("Vytvořit zálohu?"){it.backup(site)}
+            1->operation("Aktualizovat WordPress? Před aktualizací doporučujeme zálohu."){it.upgrade(site)}
+            2->setting("Automatické aktualizace jádra","auto_upgrade_core",arrayOf("Vypnout","Pouze malé aktualizace","Všechny aktualizace"))
+            3->setting("Automatické aktualizace pluginů","auto_upgrade_plugins",arrayOf("Vypnout","Zapnout"))
+            4->setting("Automatické aktualizace šablon","auto_upgrade_themes",arrayOf("Vypnout","Zapnout"))
+            5->setting("WP_DEBUG (na produkci doporučeno vypnout)","wp_debug",arrayOf("Vypnout","Zapnout"))
+            6->wpExtensions(site,"plugins")
+            7->wpExtensions(site,"themes")
+            8->wpCopy(site,true)
+            9->wpCopy(site,false)
+            10->if(active?.id==p.id)openLink(wpApi(p).managerUrl())
+        }}.setNegativeButton("Zavřít",null).show()
+    }
+
+    private fun wpCopy(site:WpSite,staging:Boolean){
+        val p=active?:return;val l=linear().apply{setPadding(dp(16),dp(8),dp(16),dp(12))}
+        val domain=field(l,"Cílová doména",java.net.URI(site.url).host);val dir=field(l,"Nový adresář",if(staging)"staging" else "copy");val db=field(l,"Nová databáze","wp_"+java.util.UUID.randomUUID().toString().take(6))
+        l.addView(text("Zdroj: ${site.url}. Cíl musí být samostatná instalace. Nasazení stagingu na produkci zůstává ve webovém správci.",13,secondary))
+        AlertDialog.Builder(this).setTitle(if(staging)"Vytvořit staging" else "Klonovat WordPress").setView(l).setNegativeButton("Zrušit",null).setPositiveButton("Pokračovat"){_,_->
+            val d=domain.text.toString().trim();val path=dir.text.toString().trim().trim('/');val database=db.text.toString().trim()
+            try{WpRules.target(d,path);require(path.isNotBlank()&&database.matches(Regex("[A-Za-z0-9_]{1,32}"))&&!WpRules.sameTarget(site.url,d,path)){"Zvolte nový adresář a novou databázi, odlišný od původní instalace."}}catch(e:IllegalArgumentException){toast(e.message.orEmpty());return@setPositiveButton}
+            confirm("${if(staging)"Vytvořit staging" else "Klonovat"} ${site.url} do $d/$path v profilu ${p.name}?"){if(active?.id==p.id&&!wpBusy)wpChange("Vytvářím kopii webu…"){it.copySite(site,d,path,database,staging)}}
+        }.show()
+    }
+    private fun wpExtensions(site:WpSite,type:String){
+        val p=active?:return;val label=if(type=="plugins")"Pluginy" else "Šablony"
+        wpRun("Načítám $label…",{it.extensions(site,type)},{items->
+            if(page==7&&active?.id==p.id){details(label+" · "+site.name){l->
+                l.addView(text("Po každé změně zavřete tento seznam a otevřete jej znovu pro aktuální stav.",12,secondary))
+                addButton(l,"+ Instalovat z WordPress.org"){wpExtensionInstall(site,type)}
+                if(items.isEmpty())l.addView(text("Žádná rozšíření.",14,secondary))
+                for(item in items){val c=card(l);c.addView(text(item.name,16,fg,true));c.addView(text(item.path+" · "+item.version.ifBlank{"verze neuvedena"},12,secondary));c.addView(text(when(item.active){true->"Aktivní";false->"Neaktivní";null->"Stav neuveden"},13,secondary))
+                    if(item.active!=true)addButton(c,"Aktivovat"){confirm("Aktivovat ${item.name} na ${site.url}?"){if(active?.id==p.id&&!wpBusy)wpChange("Aktivuji rozšíření…"){it.extensionAction(site,type,item.path,"activate")}}}
+                    if(type=="plugins"&&item.active!=false)addButton(c,"Deaktivovat"){confirm("Deaktivovat ${item.name} na ${site.url}?"){if(active?.id==p.id&&!wpBusy)wpChange("Deaktivuji plugin…"){it.extensionAction(site,type,item.path,"deactivate")}}}
+                }
+            }}
+        })
+    }
+    private fun wpExtensionInstall(site:WpSite,type:String){
+        val p=active?:return;val l=linear().apply{setPadding(dp(16),dp(8),dp(16),dp(12))};val slug=field(l,"Identifikátor z WordPress.org (slug)")
+        AlertDialog.Builder(this).setTitle(if(type=="plugins")"Instalovat plugin" else "Instalovat šablonu").setView(l).setNegativeButton("Zrušit",null).setPositiveButton("Pokračovat"){_,_->val s=slug.text.toString().trim();if(!WpRules.slug(s)){toast("Neplatný identifikátor.");return@setPositiveButton};confirm("Instalovat $s na ${site.url}?"){if(active?.id==p.id&&!wpBusy)wpChange("Instaluji rozšíření…"){it.extensionAction(site,type,s,"install")}}}.show()
+    }
+
     private fun emails(){
         val p=active?:return;title(body,"E-mailové schránky")
         val list=linear();body.addView(list)
