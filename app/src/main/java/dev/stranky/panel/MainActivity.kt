@@ -16,6 +16,15 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.Gravity
@@ -46,6 +55,18 @@ class MainActivity: FragmentActivity() {
     private lateinit var body:LinearLayout
     private lateinit var status:TextView
     private var dark=true
+    private var visible=false
+    private var aurora:Aurora?=null
+    private val animated get()=settings.getBoolean("animated_background",true)
+    private val timer=Handler(Looper.getMainLooper())
+    private var statusData:JSONObject?=null
+    private var statusFetched=0L
+    private var statusBusy=false
+    private var statusProblem:String?=null
+    private var webmail:WebView?=null
+    private var webmailDialog:AlertDialog?=null
+    private var webmailLoading=false
+    private val statusTick=object:Runnable{override fun run(){if(visible&&unlocked&&page==5){loadServiceStatus();timer.postDelayed(this,60000L)}}}
     private var logo:Bitmap?=null
     private var logoView:ImageView?=null
     private var brandView:TextView?=null
@@ -67,7 +88,7 @@ class MainActivity: FragmentActivity() {
     private var pendingText:Pair<Profile,String>?=null
     private var imported=emptyList<Tool>()
     private val bg get()=Color.parseColor(if(dark)"#0B0D10" else "#F8F9FA")
-    private val surface get()=Color.parseColor(if(dark)"#14181F" else "#FFFFFF")
+    private val surface get()=Color.parseColor(if(dark) (if(animated)"#C918202E" else "#14181F") else (if(animated)"#EFFFFFFF" else "#FFFFFF"))
     private val border get()=Color.parseColor(if(dark)"#232933" else "#E2E8F0")
     private val fg get()=Color.parseColor(if(dark)"#F8FAFC" else "#0F172A")
     private val secondary get()=Color.parseColor(if(dark)"#94A3B8" else "#64748B")
@@ -90,23 +111,33 @@ class MainActivity: FragmentActivity() {
             override fun onAuthenticationFailed(){ /* System prompt remains open. */ }
         })
         if(lockEnabled)drawLock() else openPanel()
+        loadLogo()
     }
     private fun openPanel(){
         if(unlocked)return
         unlocked=true
         vault=Vault(this)
         try { val (p,id)=vault.load(); profiles=p.toMutableList(); active=p.find { it.id==id } ?: p.firstOrNull() } catch(e:Exception) { vaultHealthy=false; Toast.makeText(this,"Šifrované profily se nepodařilo otevřít. Původní data nebyla smazána.",Toast.LENGTH_LONG).show() }
-        restoreCache(); draw(); loadLogo(); if(active!=null) preload()
+        restoreCache(); draw(); if(active!=null) preload()
     }
     private fun drawLock(){
-        val screen=linear().apply{setBackgroundColor(bg);gravity=Gravity.CENTER;setPadding(dp(24),dp(24),dp(24),dp(24))}
-        val icon=ImageView(this).apply{setImageResource(R.drawable.launcher);contentDescription="STRÁNKY.DEV"}
-        screen.addView(icon,LinearLayout.LayoutParams(dp(80),dp(80)))
-        screen.addView(text("STRÁNKY.DEV PANEL",23,fg,true))
-        screen.addView(text("Aplikace je zamčená. Ověřte se otiskem nebo zámkem telefonu.",15,secondary).apply{gravity=Gravity.CENTER})
+        val screen=linear().apply{gravity=Gravity.CENTER;setPadding(dp(24),dp(24),dp(24),dp(24))}
+        applyBackground(screen)
+        logoView=ImageView(this).apply{setImageResource(R.drawable.launcher);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Logo STRÁNKY.DEV"}
+        screen.addView(logoView,LinearLayout.LayoutParams(dp(100),dp(100)))
+        brandView=text("STRÁNKY.DEV PANEL",26,fg,true).apply{gravity=Gravity.CENTER}
+        screen.addView(brandView)
+        logo?.let{showHeaderLogo(it)}
+        val fingerprint=iconView(R.drawable.ic_fingerprint);screen.addView(fingerprint,LinearLayout.LayoutParams(dp(64),dp(64)).apply{topMargin=dp(32);bottomMargin=dp(12)})
+        screen.addView(text("Aplikace je zamčená",21,fg,true).apply{gravity=Gravity.CENTER})
+        screen.addView(text("Ověřte se otiskem nebo zámkem telefonu.",15,secondary).apply{gravity=Gravity.CENTER})
         addButton(screen,"Odemknout"){authenticate("Odemknout aplikaci") { openPanel() }}
         addButton(screen,"Ukončit aplikaci"){finishAndRemoveTask()}
         setContentView(screen)
+    }
+    private fun applyBackground(v:View){
+        aurora?.stop();aurora=null
+        if(animated){val a=Aurora(bg,dark);v.background=a;aurora=a;if(visible)a.start()}else v.setBackgroundColor(bg)
     }
     private fun authenticate(reason:String,action:()->Unit){
         if(authenticating)return
@@ -129,7 +160,9 @@ class MainActivity: FragmentActivity() {
                 }
             }.show()
     }
-    override fun onDestroy(){ worker.shutdownNow();super.onDestroy() }
+    override fun onResume(){super.onResume();visible=true;aurora?.start();webmail?.onResume();timer.removeCallbacks(statusTick);if(unlocked&&page==5)statusTick.run()}
+    override fun onPause(){visible=false;aurora?.stop();webmail?.onPause();timer.removeCallbacks(statusTick);super.onPause()}
+    override fun onDestroy(){timer.removeCallbacksAndMessages(null);aurora?.stop();webmailDialog?.dismiss();worker.shutdownNow();super.onDestroy()}
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun linear(vertical:Boolean=true)=LinearLayout(this).apply { orientation=if(vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
     private fun shape(color:Int=surface, radius:Int=12)=GradientDrawable().apply { setColor(color);cornerRadius=dp(radius).toFloat();setStroke(dp(1),border) }
@@ -147,16 +180,16 @@ class MainActivity: FragmentActivity() {
     }
     private fun linkButton(parent:LinearLayout,label:String,id:Int,uri:String){parent.addView(button(label){openLink(uri)}.apply{decorate(this,id)},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})}
     private fun openLink(uri:String){try{startActivity(Intent(if(uri.startsWith("mailto:"))Intent.ACTION_SENDTO else Intent.ACTION_VIEW,Uri.parse(uri)))}catch(_:android.content.ActivityNotFoundException){toast("Pro tento odkaz není dostupná aplikace.")}}
-    private fun showAbout(){if(page!=4)previousPage=page;page=4;draw()}
+    private fun showAbout(){if(page !in 4..6)previousPage=page;page=4;draw()}
     private fun leaveAbout(){page=previousPage;draw()}
-    @Suppress("DEPRECATION") override fun onBackPressed(){if(unlocked&&page==4)leaveAbout() else super.onBackPressed()}
+    @Suppress("DEPRECATION") override fun onBackPressed(){if(unlocked&&page in 4..6)leaveAbout() else super.onBackPressed()}
     private fun about(){
         addButton(body,"← Zpět"){leaveAbout()};title(body,"O aplikaci")
         val intro=card(body);iconHeading(intro,"STRÁNKY.DEV PANEL",R.drawable.ic_info,20)
-        val version=try{packageManager.getPackageInfo(packageName,0).versionName?:"0.0.1.0b-r4"}catch(_:Exception){"0.0.1.0b-r4"}
+        val version=try{packageManager.getPackageInfo(packageName,0).versionName?:"0.0.1.0b-r5"}catch(_:Exception){"0.0.1.0b-r5"}
         intro.addView(text("Verze $version • Beta",14,blue,true));intro.addView(text("Nativní Android aplikace pro vzdálenou správu hostingových účtů cPanel pomocí UAPI a API 2.",14,secondary))
         val authors=card(body);iconHeading(authors,"Autoři a vývoj",R.drawable.ic_user);authors.addView(text("Michal Holcr",17,fg,true));authors.addView(text("Vývojář / vlastník • STRÁNKY.DEV",14,secondary));authors.addView(text("Vývoj s asistencí ChatGPT (OpenAI).",13,secondary));linkButton(authors,"Web STRÁNKY.DEV",R.drawable.ic_globe,"https://stranky.dev/")
-        val support=card(body);iconHeading(support,"Podpora",R.drawable.ic_mail);support.addView(text("developers@stranky.dev",14,fg));linkButton(support,"Kontaktovat podporu",R.drawable.ic_mail,"mailto:developers@stranky.dev");linkButton(support,"Web a služby",R.drawable.ic_globe,"https://stranky.dev/")
+        val support=card(body);supportLinks(support)
         val libraries=card(body);iconHeading(libraries,"Použité knihovny",R.drawable.ic_code)
         linkButton(libraries,"Kotlin 2.0.21",R.drawable.ic_code,"https://kotlinlang.org/")
         linkButton(libraries,"AndroidX AppCompat 1.7.0",R.drawable.ic_grid,"https://developer.android.com/jetpack/androidx/releases/appcompat")
@@ -173,9 +206,11 @@ class MainActivity: FragmentActivity() {
     }
     private fun draw(){
         generation++
+        webmailLoading=false
         window.statusBarColor=bg;window.navigationBarColor=bg
         window.decorView.systemUiVisibility=if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        root=linear().apply{setBackgroundColor(bg);setPadding(dp(14),dp(10),dp(14),dp(8))}
+        root=linear().apply{setPadding(dp(14),dp(10),dp(14),dp(8))};applyBackground(root)
+        timer.removeCallbacks(statusTick)
         // Handle edge-to-edge on newer Android targets without covering system bars.
         root.setOnApplyWindowInsetsListener { v,insets -> v.setPadding(dp(14),dp(10)+insets.systemWindowInsetTop,dp(14),dp(8)+insets.systemWindowInsetBottom);insets.consumeSystemWindowInsets() }
         setContentView(root)
@@ -192,11 +227,13 @@ class MainActivity: FragmentActivity() {
             controls.addView(iconButton(R.drawable.ic_refresh,"Obnovit přehled"){draw();preload()},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(5)})
             controls.addView(iconButton(R.drawable.ic_settings,"Nastavení"){settingsDialog()},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(5)})
         }
-        status=text(if(active==null)"0.0.1.0b R4  •  Připojení k hostingu" else "",12,secondary)
+        status=text(if(active==null)"0.0.1.0b R5  •  Připojení k hostingu" else "",12,secondary)
         root.addView(status)
         val scroll=ScrollView(this).apply{isFillViewport=true};body=linear();scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         if(page==4){about();return}
-        if(active==null){ if(vaultHealthy) onboarding(body) else body.addView(text("Úložiště nelze otevřít. Kvůli ochraně původních profilů je ukládání zablokováno.",15,fg));addButton(body,"O aplikaci"){showAbout()};return }
+        if(page==5){serviceStatus();if(visible)statusTick.run();return}
+        if(page==6){addButton(body,"← Zpět"){leaveAbout()};supportLinks(body);return}
+        if(active==null){ if(vaultHealthy) onboarding(body) else body.addView(text("Úložiště nelze otevřít. Kvůli ochraně původních profilů je ukládání zablokováno.",15,fg));addButton(body,"O aplikaci"){showAbout()};addButton(body,"Stav služeb"){showExtra(5)};addButton(body,"Kontakt a podpora"){showExtra(6)};return }
         when(page){0->dashboard();1->emails();2->files();else->tools()}
         val nav=row(root);listOf("Přehled" to R.drawable.ic_dashboard,"E-maily" to R.drawable.ic_mail,"Soubory" to R.drawable.ic_folder,"Nástroje" to R.drawable.ic_grid).forEachIndexed{i,(label,icon)->
             val item=linear().apply{gravity=Gravity.CENTER;background=shape(if(i==page)surface else bg);minimumHeight=dp(58);isClickable=true;isFocusable=true;contentDescription=label;isSelected=i==page;setOnClickListener{page=i;draw()}}
@@ -209,7 +246,7 @@ class MainActivity: FragmentActivity() {
     private fun showHeaderLogo(bitmap:Bitmap){
         brandView?.visibility=View.GONE
         logoView?.apply{
-            layoutParams=LinearLayout.LayoutParams(-1,dp(104))
+            layoutParams=LinearLayout.LayoutParams(-1,dp(if(unlocked)104 else 150))
             setImageBitmap(bitmap);setColorFilter(fg)
         }
     }
@@ -229,9 +266,11 @@ class MainActivity: FragmentActivity() {
         return cropped
     }
     private fun loadLogo(){worker.execute{
+        val file=java.io.File(cacheDir,"brand-logo.png")
+        if(file.exists())runCatching{android.graphics.BitmapFactory.decodeFile(file.path)?.let{bitmap->runOnUiThread{if(!isDestroyed&&logo==null){logo=bitmap;showHeaderLogo(bitmap)}}}}
         try { val c=URL("https://stranky.dev/wp-content/uploads/2026/11/default-monochrome.svg").openConnection() as HttpsURLConnection;c.connectTimeout=10000;c.readTimeout=10000;c.instanceFollowRedirects=false
             val bytes=try { check(c.responseCode==200);c.inputStream.use{Api.bounded(it,512*1024)} }finally{c.disconnect()}
-            val bitmap=trimLogo(SVG.getFromInputStream(bytes.inputStream()).renderToPicture());runOnUiThread{if(!isFinishing&&!isDestroyed){logo=bitmap;showHeaderLogo(bitmap)}}
+            val bitmap=trimLogo(SVG.getFromInputStream(bytes.inputStream()).renderToPicture());runCatching{file.outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}};runOnUiThread{if(!isFinishing&&!isDestroyed){logo=bitmap;showHeaderLogo(bitmap)}}
         }catch(_:Exception){/* keep supplied icon and wordmark */}
     }}
     private fun errorMessage(e:Throwable):String=when(e){is javax.net.ssl.SSLException->"Chyba TLS certifikátu. Ověřte hostname a certifikát serveru.";is java.net.SocketTimeoutException->"Server neodpověděl v časovém limitu.";is java.net.UnknownHostException->"Adresa serveru nebyla nalezena.";is java.net.ConnectException->"Server není dostupný na zadaném portu.";is IllegalArgumentException,is IllegalStateException->e.message?:"Operace selhala.";else->"Operace se nezdařila (${e.javaClass.simpleName})."}
@@ -335,6 +374,7 @@ class MainActivity: FragmentActivity() {
         }
         val info=card(body);iconHeading(info,"Hostingový účet",R.drawable.ic_user);infoLine(info,"Uživatel",active?.user.orEmpty());infoLine(info,"Hlavní doména",mainDomain().ifBlank{"Není k dispozici"});addButton(info,"Podrobnosti"){accountDetails()}
         val usage=card(body);iconHeading(usage,"Využití hostingu",R.drawable.ic_activity);metric(usage,"Disk",stat("diskusage"));metric(usage,"E-maily",stat("emailaccounts"),false);metric(usage,"Databáze",stat("sqldatabases"),false);addButton(usage,"Podrobnosti"){usageDetails()}
+        val quick=row(body);quick.addView(button("Stav služeb"){showExtra(5)}.apply{decorate(this,R.drawable.ic_activity)},LinearLayout.LayoutParams(0,-2,1f));quick.addView(button("Podpora"){showExtra(6)}.apply{decorate(this,R.drawable.ic_mail)},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
         body.addView(text("Oblíbené nástroje",16,secondary,true))
         val selected=(Catalog.tools+imported).filter{it.id in favorites()}.distinctBy{it.id};selected.chunked(2).forEach{pair->val r=row(body);pair.forEach{t->val c=linear().apply{background=shape();setPadding(dp(12),dp(12),dp(12),dp(12))};r.addView(c,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)});c.addView(iconView(toolIcon(t)),LinearLayout.LayoutParams(dp(28),dp(28)));c.addView(text(t.title,15,fg,true));c.minimumHeight=dp(90);c.isFocusable=true;c.contentDescription=t.title;c.setOnClickListener{openTool(t)};c.setOnLongClickListener{toggle(t);true}}}
     }
@@ -344,10 +384,59 @@ class MainActivity: FragmentActivity() {
             value.keys().forEach{k->if(!Regex("(?i)password|passwd|secret|token|private.?key|authorization").containsMatchIn(k)){val v=value.opt(k);parent.addView(text("$k: ${if(v is JSONObject||v is JSONArray)v.toString() else v}",13,secondary))}}};else->parent.addView(text(value.toString(),14,fg))}
     }
     private fun watch(e:EditText,run:(String)->Unit){e.addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){run(s.toString())};override fun afterTextChanged(s:Editable?){} })}
-    private fun emails(){val p=active?:return;title(body,"E-mailové účty");val search=field(body,"Vyhledat schránku");val r=row(body);r.addView(button("+ Nový e-mail"){emailForm(null,"add_pop")},LinearLayout.LayoutParams(0,-2,1f));r.addView(button("Obnovit"){draw()},LinearLayout.LayoutParams(0,-2,1f));val list=linear();body.addView(list)
-        fun show(query:String){list.removeAllViews();val items=jsonItems(cache["email"]);val filtered=items.filter{it.optString("email",it.optString("login")).contains(query,true)};if(filtered.isEmpty())list.addView(text("Žádné odpovídající schránky.",14,secondary));filtered.forEach{j->val addr=j.optString("email",j.optString("login"));val c=card(list);iconHeading(c,addr,R.drawable.ic_mail,16);c.addView(text("Využití: ${j.optString("diskused","—")} / ${j.optString("diskquota","—")}",13,secondary));val pct=j.optString("diskusedpercent").removeSuffix("%").toDoubleOrNull();if(pct!=null)c.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=pct.toInt().coerceIn(0,100)});c.setOnClickListener{emailActions(addr)}}}
+    private fun mailboxAddress(j:JSONObject):String {
+        val address=valueOf(j,"email","login");val domain=valueOf(j,"domain")
+        return if(address.contains('@')||domain.isBlank())address else "$address@$domain"
+    }
+    private fun emails(){
+        val p=active?:return;title(body,"E-mailové schránky")
+        val list=linear();body.addView(list)
+        val search=field(body,"Vyhledat schránku")
+        val manage=card(body);iconHeading(manage,"Správa e-mailů",R.drawable.ic_settings)
+        addButton(manage,"+ Vytvořit e-mailovou schránku"){emailForm(null,"add_pop")}
+        addButton(manage,"Spravovat existující schránky"){
+            val items=jsonItems(cache["email"]).map{mailboxAddress(it)}.filter{it.contains('@')}
+            if(items.isEmpty())toast("Nejsou načtené žádné schránky.") else AlertDialog.Builder(this).setTitle("Vyberte schránku").setItems(items.toTypedArray()){_,i->emailActions(items[i])}.setNegativeButton("Zrušit",null).show()
+        }
+        addButton(manage,"Obnovit seznam"){draw()}
+        fun show(query:String){
+            list.removeAllViews();val items=jsonItems(cache["email"]).map{mailboxAddress(it)}.filter{it.contains('@')}.distinct().sorted()
+            val filtered=items.filter{it.contains(query,true)};list.addView(text("${filtered.size} schránek",13,secondary))
+            if(filtered.isEmpty())list.addView(text("Žádné odpovídající schránky.",14,secondary))
+            filtered.forEach{addr->val c=card(list);val r=row(c);r.addView(iconView(R.drawable.ic_mail),LinearLayout.LayoutParams(dp(22),dp(22)).apply{marginEnd=dp(8)});r.addView(text(addr,14,fg,true),LinearLayout.LayoutParams(0,-2,1f));r.addView(button("Zobrazit e-maily"){openMailbox(p,addr)}.apply{textSize=12f},LinearLayout.LayoutParams(-2,-2))}
+        }
         watch(search){show(it)};if(cache.containsKey("email"))show("")
         task(work={Api(p).call("Email","list_pops_with_disk")},done={cache["email"]=it;persistCache();show(search.text.toString())},failed={list.addView(text(it,14,secondary))})
+    }
+    private fun openMailbox(p:Profile,address:String){
+        if(webmailLoading||webmailDialog!=null)return
+        webmailLoading=true
+        task(p,label="Otevírám webmail…",work={WebmailSession.create(p,address)},done={session->webmailLoading=false;showWebmail(address,session)},failed={message->webmailLoading=false;AlertDialog.Builder(this).setTitle("Webmail nelze automaticky otevřít").setMessage(message+"\nMůžete otevřít přihlašovací stránku webmailu ručně.").setNegativeButton("Zrušit",null).setPositiveButton("Otevřít webmail"){_,_->val host=java.net.URI(Endpoint.normalize(p.url)).host;showWebmail(address,null,java.net.URI("https",null,host,2096,null,null,null).toASCIIString())}.show()})
+    }
+    private fun showWebmail(address:String,session:WebmailSession?,manualOrigin:String=""){
+        if(webmailDialog!=null)return
+        val origin=session?.origin?:manualOrigin;val trusted=Uri.parse(origin)
+        fun allowed(uri:Uri)=uri.scheme.equals("https",true)&&uri.host.equals(trusted.host,true)&&uri.port==2096&&uri.userInfo==null
+        val container=linear().apply{setBackgroundColor(bg)};val controls=row(container);val view=WebView(this);webmail=view
+        controls.addView(button("← Zpět"){webmailDialog?.dismiss()},LinearLayout.LayoutParams(0,-2,1f))
+        controls.addView(button("Roundcube"){view.loadUrl(session?.roundcubeUrl?:"$origin/3rdparty/roundcube/index.php")},LinearLayout.LayoutParams(0,-2,1f))
+        container.addView(text(address,14,fg,true));container.addView(view,LinearLayout.LayoutParams(-1,0,1f))
+        view.settings.apply{javaScriptEnabled=true;domStorageEnabled=true;allowFileAccess=false;allowContentAccess=false;mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW;javaScriptCanOpenWindowsAutomatically=false;setSupportMultipleWindows(false);cacheMode=WebSettings.LOAD_NO_CACHE;saveFormData=false}
+        WebView.setWebContentsDebuggingEnabled(false)
+        val cookies=CookieManager.getInstance();cookies.setAcceptCookie(true);cookies.setAcceptThirdPartyCookies(view,false)
+        var redirected=false
+        view.webViewClient=object:WebViewClient(){
+            override fun shouldOverrideUrlLoading(v:WebView,request:WebResourceRequest):Boolean=!allowed(request.url)
+            override fun shouldInterceptRequest(v:WebView,request:WebResourceRequest):WebResourceResponse?=if(!allowed(request.url))WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),java.io.ByteArrayInputStream(byteArrayOf()))else null
+            override fun onPageFinished(v:WebView,url:String){
+                val u=Uri.parse(url);if(session!=null&&!redirected&&allowed(u)&&u.path.orEmpty().startsWith(session.token+"/webmail/")){redirected=true;v.loadUrl(session.roundcubeUrl)}
+            }
+        }
+        view.webChromeClient=WebChromeClient()
+        val dialog=AlertDialog.Builder(this).setView(container).create();webmailDialog=dialog
+        dialog.setOnDismissListener{view.stopLoading();view.clearHistory();view.clearCache(true);cookies.removeAllCookies{cookies.flush()};android.webkit.WebStorage.getInstance().deleteAllData();container.removeView(view);view.destroy();webmail=null;webmailDialog=null}
+        dialog.show();dialog.window?.setLayout(-1,-1)
+        cookies.removeAllCookies{if(webmail===view){if(session!=null)view.postUrl(session.loginUrl,session.postBody())else view.loadUrl("$origin/")}}
     }
     private fun emailActions(address:String){if(!address.contains('@')){toast("Systémová schránka — změna není nabízena.");return};val actions=arrayOf("Změnit heslo","Změnit kvótu","Pozastavit příjem","Obnovit příjem","Pozastavit odesílání","Obnovit odesílání","Smazat schránku");val fs=arrayOf("passwd_pop","edit_pop_quota","suspend_incoming","unsuspend_incoming","suspend_outgoing","unsuspend_outgoing","delete_pop");AlertDialog.Builder(this).setTitle(address).setItems(actions){_,i->if(i<2)emailForm(address,fs[i])else{val p=active?:return@setItems;confirm("${actions[i]}: $address? ${if(i==6)"E-maily mohou být trvale odstraněny." else ""}"){val params=if(i==6)mapOf("email" to address.substringBefore('@'),"domain" to address.substringAfter('@'))else mapOf("email" to address);mutate(p,"Email",fs[i],params)}}}.show()}
     private fun emailForm(address:String?,fn:String){val p=active?:return;val layout=linear().apply{setPadding(dp(18),dp(12),dp(18),dp(12))};val mail=field(layout,"Název schránky",address?.substringBefore('@')?:"");val domain=field(layout,"Doména",address?.substringAfter('@')?:"");if(address!=null){mail.isEnabled=false;domain.isEnabled=false};val password=if(fn!="edit_pop_quota")field(layout,"Nové heslo","",true) else null;val quota=if(fn!="passwd_pop")field(layout,"Kvóta v MB (0 = neomezeně)","1024")else null
@@ -390,7 +479,7 @@ class MainActivity: FragmentActivity() {
         }}.show()
     }
     private fun readText(p:Profile,full:String,name:String,download:Boolean){val parent=full.substringBeforeLast('/',dir.ifBlank{"."});task(work={val result=Api(p).call("Fileman","get_file_content",mapOf("dir" to parent,"file" to name,"to_charset" to "utf-8"));val j=result as? JSONObject ?: error("Soubor nelze otevřít jako text.");if(!j.has("content")||j.isNull("content"))error("Server neposkytl textový obsah.");j.getString("content")},done={content->if(download){pendingText=p to content;startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,name)},102)}else{val l=linear();val edit=field(l,"$parent/$name",content,false,true);edit.typeface=Typeface.MONOSPACE;edit.minLines=12;val scroll=ScrollView(this);scroll.addView(l);AlertDialog.Builder(this).setTitle("Textový editor").setView(scroll).setNegativeButton("Zrušit",null).setPositiveButton("Uložit"){_,_->confirm("Přepsat $full? Doporučujeme předem zálohovat."){mutate(p,"Fileman","save_file_content",mapOf("dir" to parent,"file" to name,"content" to edit.text.toString(),"from_charset" to "utf-8","to_charset" to "utf-8"))}}.show()}})}
-    private fun tools(){title(body,"Všechny nástroje");val search=field(body,"Vyhledat nástroj nebo API");val buttons=row(body);buttons.addView(button("API konzole"){console()},LinearLayout.LayoutParams(0,-2,1f));buttons.addView(button("Import OpenAPI"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},103)},LinearLayout.LayoutParams(0,-2,1f));addButton(body,"Diagnostika API (pouze čtení)"){diagnostics()};linkButton(body,"Oficiální cPanel API dokumentace",R.drawable.ic_globe,"https://api.docs.cpanel.net/");addButton(body,"O aplikaci"){showAbout()};val list=linear();body.addView(list)
+    private fun tools(){title(body,"Všechny nástroje");val search=field(body,"Vyhledat nástroj nebo API");val buttons=row(body);buttons.addView(button("API konzole"){console()},LinearLayout.LayoutParams(0,-2,1f));buttons.addView(button("Import OpenAPI"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},103)},LinearLayout.LayoutParams(0,-2,1f));addButton(body,"Diagnostika API (pouze čtení)"){diagnostics()};linkButton(body,"Oficiální cPanel API dokumentace",R.drawable.ic_globe,"https://api.docs.cpanel.net/");addButton(body,"O aplikaci"){showAbout()};addButton(body,"Stav služeb"){showExtra(5)};addButton(body,"Kontakt a podpora"){showExtra(6)};val list=linear();body.addView(list)
         fun show(q:String){list.removeAllViews();(Catalog.tools+imported).distinctBy{it.id}.filter{(it.title+" "+it.id+" "+it.group).contains(q,true)}.groupBy{it.group}.forEach{(group,items)->list.addView(text(group,19,secondary,true));items.forEach{t->val c=card(list);val r=row(c);r.addView(iconView(toolIcon(t)),LinearLayout.LayoutParams(dp(26),dp(26)).apply{marginEnd=dp(10)});val label=linear();r.addView(label,LinearLayout.LayoutParams(0,-2,1f));label.addView(text(t.title,16,fg,true));label.addView(text(t.id+(if(t.legacy)" · API 2" else " · UAPI"),11,secondary));label.setOnClickListener{openTool(t)};c.setOnClickListener{openTool(t)};c.isFocusable=true;r.addView(button(if(t.id in favorites())"★" else "☆"){toggle(t)})}}}
         watch(search){show(it)};show("")
     }
@@ -413,6 +502,50 @@ class MainActivity: FragmentActivity() {
     private fun importSchema(uri:Uri){task(label="Načítám OpenAPI…",work={val raw=contentResolver.openInputStream(uri)?.use{Api.bounded(it,20*1024*1024)}?:error("Soubor nelze otevřít.");val root=JSONObject(String(raw,Charsets.UTF_8));val paths=root.getJSONObject("paths");val list=mutableListOf<Tool>();paths.keys().forEach{path->val parts=path.trim('/').split('/');if(parts.size==2&&parts.all{it.matches(Regex("[A-Za-z][A-Za-z0-9_]*"))}){val item=paths.getJSONObject(path);val op=item.optJSONObject("get")?:item.optJSONObject("post");if(op!=null){val fields=mutableListOf<String>();val params=op.optJSONArray("parameters")?:JSONArray();for(i in 0 until params.length()){val prm=params.optJSONObject(i)?:continue;if(prm.optString("in")=="query")fields.add(prm.optString("name"))};list.add(Tool("OpenAPI · ${parts[0]}",op.optString("summary",parts[1]),parts[0],parts[1],fields.joinToString(","),true))}}};require(list.isNotEmpty()){"JSON neobsahuje podporované UAPI endpointy."};list},done={imported=it;toast("Importováno ${it.size} endpointů pro tuto relaci.");draw()})}
     private fun profilesDialog(){val names=profiles.map{it.name+" · "+it.user}+"+ Přidat server";AlertDialog.Builder(this).setTitle("Serverové profily").setItems(names.toTypedArray()){_,i->if(i==profiles.size)profileEditor(null)else{val p=profiles[i];try{vault.save(profiles,p.id);active=p;resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}}.setNegativeButton("Zrušit",null).show()}
     private fun profileEditor(p:Profile?){val l=linear().apply{setPadding(dp(16),dp(10),dp(16),dp(10))};val scroll=ScrollView(this);scroll.addView(l);val dialog=AlertDialog.Builder(this).setView(scroll).setNegativeButton("Zrušit",null).create();onboarding(l,p){dialog.dismiss()};dialog.show()}
-    private fun settingsDialog(){val choices=arrayOf("Přidat / přepnout server","Upravit aktuální profil","Odebrat aktuální profil","Tmavý režim","Světlý režim","Podle systému","O aplikaci","Zabezpečení (otisk / PIN)","Zamknout a ukončit");AlertDialog.Builder(this).setTitle("Nastavení").setItems(choices){_,i->when(i){0->profilesDialog();1->profileEditor(active);2->{val p=active?:return@setItems;confirm("Odebrat místní profil ${p.name}? Token na serveru zůstane platný."){try{val next=profiles.filterNot{it.id==p.id};vault.save(next,next.firstOrNull()?.id?:"");vault.clearCache(p.id);profiles=next.toMutableList();active=next.firstOrNull();resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}};in 3..5->{settings.edit().putString("theme",listOf("dark","light","system")[i-3]).apply();dark=when(i){3->true;4->false;else->(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES};draw()};6->showAbout();7->securitySettings();8->{if(lockEnabled)finishAndRemoveTask()else securitySettings()}}}.show()}
+    private fun showExtra(next:Int){if(page !in 4..6)previousPage=page;page=next;draw()}
+    private fun supportLinks(parent:LinearLayout){
+        iconHeading(parent,"Kontakt a podpora",R.drawable.ic_mail,21)
+        linkButton(parent,"Zákaznická podpora – e-mail",R.drawable.ic_mail,"mailto:developers@stranky.dev")
+        linkButton(parent,"STRÁNKY.DEV – web",R.drawable.ic_globe,"https://stranky.dev/")
+        linkButton(parent,"WhatsApp · +420 607 422 554",R.drawable.ic_whatsapp,"https://wa.me/420607422554")
+        linkButton(parent,"Facebook",R.drawable.ic_facebook,"https://fb.me/stranky.dev")
+        addButton(parent,"Stav služeb"){showExtra(5)}
+    }
+    private fun serviceStatus(){
+        addButton(body,"← Zpět"){leaveAbout()};title(body,"Stav služeb")
+        if(statusData==null){val saved=settings.getString("service_status_json",null);if(saved!=null)runCatching{statusData=ServiceStatus.parse(saved);statusFetched=settings.getLong("service_status_time",0)}}
+        addButton(body,"Aktualizovat stav"){loadServiceStatus()}
+        val data=statusData
+        if(statusProblem!=null)body.addView(text("${statusProblem} ${if(data!=null)"Zobrazuji poslední známý stav." else "Stav není známý."}",14,secondary,true))
+        if(statusBusy)body.addView(text("Načítám stav…",12,secondary))
+        if(data==null){body.addView(text("Stav služeb zatím nebyl načten.",14,secondary));return}
+        val msg=valueOf(data,"message");if(msg.isNotBlank())card(body).addView(text(msg,15,fg))
+        val updated=valueOf(data,"updated_at");body.addView(text("Aktualizace poskytovatele: ${updated.ifBlank{"neuvedena"}}",12,secondary))
+        if(statusFetched>0)body.addView(text("Načteno: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(statusFetched)),12,secondary))
+        val items=data.getJSONArray("services")
+        for(i in 0 until items.length()){
+            val j=items.getJSONObject(i);val (label,color)=when(j.optString("status")){
+                "ok"->"V provozu" to Color.parseColor(if(dark)"#4ADE80" else "#15803D")
+                "degraded"->"Omezený provoz" to Color.parseColor(if(dark)"#FBBF24" else "#92400E")
+                "maintenance"->"Plánovaná údržba" to blue
+                "outage"->"Výpadek" to Color.parseColor(if(dark)"#F87171" else "#B91C1C")
+                else->"Neznámý stav" to secondary
+            }
+            val c=card(body);val id=when(j.optString("id")){"web","dns"->R.drawable.ic_globe;"mail_in","mail_out","webmail"->R.drawable.ic_mail;"database"->R.drawable.ic_database;"ftp"->R.drawable.ic_folder;"backup"->R.drawable.ic_archive;else->R.drawable.ic_server}
+            iconHeading(c,j.optString("name"),id,16);c.addView(text("● $label",14,color,true));val note=valueOf(j,"message");if(note.isNotBlank())c.addView(text(note,13,secondary))
+        }
+        body.addView(text("Zdroj: STRÁNKY.DEV · ručně zveřejňovaný stav, nikoli živý monitoring.",12,secondary))
+    }
+    private fun loadServiceStatus(){
+        if(statusBusy)return;statusBusy=true
+        if(page==5){body.removeAllViews();serviceStatus()}
+        worker.execute{val result=runCatching{ServiceStatus.fetch()};runOnUiThread{
+            if(isDestroyed)return@runOnUiThread
+            statusBusy=false
+            result.onSuccess{statusData=it;statusFetched=System.currentTimeMillis();statusProblem=null;settings.edit().putString("service_status_json",it.toString()).putLong("service_status_time",statusFetched).apply()}.onFailure{statusProblem=errorMessage(it)}
+            if(unlocked&&page==5){body.removeAllViews();serviceStatus()}
+        }}
+    }
+    private fun settingsDialog(){val choices=arrayOf("Přidat / přepnout server","Upravit aktuální profil","Odebrat aktuální profil","Tmavý režim","Světlý režim","Podle systému","O aplikaci","Zabezpečení (otisk / PIN)","Zamknout a ukončit",if(animated)"Vypnout animované pozadí" else "Zapnout animované pozadí","Stav služeb","Kontakt a podpora");AlertDialog.Builder(this).setTitle("Nastavení").setItems(choices){_,i->when(i){0->profilesDialog();1->profileEditor(active);2->{val p=active?:return@setItems;confirm("Odebrat místní profil ${p.name}? Token na serveru zůstane platný."){try{val next=profiles.filterNot{it.id==p.id};vault.save(next,next.firstOrNull()?.id?:"");vault.clearCache(p.id);profiles=next.toMutableList();active=next.firstOrNull();resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}};in 3..5->{settings.edit().putString("theme",listOf("dark","light","system")[i-3]).apply();dark=when(i){3->true;4->false;else->(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES};draw()};6->showAbout();7->securitySettings();8->{if(lockEnabled)finishAndRemoveTask()else securitySettings()};9->{settings.edit().putBoolean("animated_background",!animated).apply();draw()};10->showExtra(5);11->showExtra(6)}}.show()}
     @Deprecated("Legacy activity result used for compatibility") override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(!unlocked)return;val uri=data?.data;if(resultCode!=RESULT_OK||uri==null){pendingUpload=null;pendingText=null;return};when(requestCode){101->{val pending=pendingUpload;pendingUpload=null;if(pending==null||pending.first.id!=active?.id)return;val(p,d)=pending;var name="upload";contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())name=it.getString(0)};if(!validFileName(name))return;confirm("Nahrát $name do $d na ${p.name}? Soubor může přepsat existující položku."){task(label="Nahrávám…",work={contentResolver.openInputStream(uri)?.use{Api(p).upload(d,name,it)}?:error("Soubor nelze otevřít.")},done={toast("Nahráno.");draw()})}};102->{val pending=pendingText;pendingText=null;if(pending==null||pending.first.id!=active?.id)return;task(label="Ukládám do telefonu…",work={contentResolver.openOutputStream(uri,"wt")?.use{it.write(pending.second.toByteArray(Charsets.UTF_8))}?:error("Soubor nelze uložit.")},done={toast("Text uložen.")})};103->importSchema(uri)}}
 }
