@@ -47,6 +47,7 @@ class MainActivity: FragmentActivity() {
     private var dark=true
     private var logo:android.graphics.Picture?=null
     private var logoView:ImageView?=null
+    private var brandView:TextView?=null
     private val cache=mutableMapOf<String,Any?>()
     private var cacheTime=0L
     private var syncEpoch=0
@@ -149,20 +150,36 @@ class MainActivity: FragmentActivity() {
         root.setOnApplyWindowInsetsListener { v,insets -> v.setPadding(dp(14),dp(10)+insets.systemWindowInsetTop,dp(14),dp(8)+insets.systemWindowInsetBottom);insets.consumeSystemWindowInsets() }
         setContentView(root)
         val header=row(root)
-        logoView=ImageView(this).apply{setImageResource(R.drawable.launcher);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Logo STRÁNKY.DEV";logo?.let{setLayerType(View.LAYER_TYPE_SOFTWARE,null);setImageDrawable(PictureDrawable(it));setColorFilter(fg)}}
-        header.addView(logoView,LinearLayout.LayoutParams(dp(if(logo==null)44 else 125),dp(42)))
-        val brand=text(if(logo==null)"STRÁNKY.DEV\nPANEL" else "PANEL",16,fg,true);brand.setPadding(dp(10),0,0,0);header.addView(brand,LinearLayout.LayoutParams(0,-2,1f))
-        if(active!=null){ header.addView(button("↻"){ draw();preload() });header.addView(button("⚙"){ settingsDialog() });addButton(root,"${active!!.name}  ·  ${active!!.user}  ▾"){profilesDialog()} }
-        status=text(if(active==null)"0.0.1.0b  •  Připojení k hostingu" else "HTTPS · ${active!!.url}",12,secondary);root.addView(status)
+        logoView=ImageView(this).apply{setImageResource(R.drawable.launcher);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Logo STRÁNKY.DEV";adjustViewBounds=true}
+        header.addView(logoView,LinearLayout.LayoutParams(dp(58),dp(68)))
+        brandView=text("STRÁNKY.DEV\nPANEL",19,fg,true).apply{setPadding(dp(8),0,0,0)}
+        header.addView(brandView,LinearLayout.LayoutParams(0,-2,1f))
+        logo?.let{showHeaderLogo(it)}
+        if(active!=null){
+            header.addView(button("↻"){ draw();preload() }.apply{contentDescription="Obnovit přehled"},LinearLayout.LayoutParams(dp(48),dp(48)))
+            header.addView(button("⚙"){ settingsDialog() }.apply{contentDescription="Nastavení"},LinearLayout.LayoutParams(dp(48),dp(48)))
+            addButton(root,"${active!!.name}  ▾"){profilesDialog()}
+        }
+        status=text(if(active==null)"0.0.1.0b R3  •  Připojení k hostingu" else "",12,secondary)
+        // Keep the dashboard free of duplicate technical connection information.
+        root.addView(status)
         val scroll=ScrollView(this).apply{isFillViewport=true};body=linear();scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         if(active==null){ if(vaultHealthy) onboarding(body) else body.addView(text("Úložiště nelze otevřít. Kvůli ochraně původních profilů je ukládání zablokováno.",15,fg));return }
         when(page){0->dashboard();1->emails();2->files();else->tools()}
         val nav=row(root);listOf("Přehled","E-maily","Soubory","Nástroje").forEachIndexed{i,s->val b=button(s){page=i;draw()};b.textSize=12f;if(i==page)b.setTextColor(fg);nav.addView(b,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(3)})}
     }
+    private fun showHeaderLogo(picture:android.graphics.Picture){
+        brandView?.visibility=View.GONE
+        logoView?.apply{
+            layoutParams=LinearLayout.LayoutParams(0,dp(68),1f)
+            setLayerType(View.LAYER_TYPE_SOFTWARE,null)
+            setImageDrawable(PictureDrawable(picture));setColorFilter(fg)
+        }
+    }
     private fun loadLogo(){worker.execute{
         try { val c=URL("https://stranky.dev/wp-content/uploads/2026/11/default-monochrome.svg").openConnection() as HttpsURLConnection;c.connectTimeout=10000;c.readTimeout=10000;c.instanceFollowRedirects=false
             val bytes=try { check(c.responseCode==200);c.inputStream.use{Api.bounded(it,512*1024)} }finally{c.disconnect()}
-            val picture=SVG.getFromInputStream(bytes.inputStream()).renderToPicture();runOnUiThread{if(!isFinishing&&!isDestroyed){logo=picture;logoView?.apply{layoutParams=LinearLayout.LayoutParams(dp(125),dp(42));setLayerType(View.LAYER_TYPE_SOFTWARE,null);setImageDrawable(PictureDrawable(picture));setColorFilter(fg)}}}
+            val picture=SVG.getFromInputStream(bytes.inputStream()).renderToPicture();runOnUiThread{if(!isFinishing&&!isDestroyed){logo=picture;showHeaderLogo(picture)}}
         }catch(_:Exception){/* keep supplied icon and wordmark */}
     }}
     private fun errorMessage(e:Throwable):String=when(e){is javax.net.ssl.SSLException->"Chyba TLS certifikátu. Ověřte hostname a certifikát serveru.";is java.net.SocketTimeoutException->"Server neodpověděl v časovém limitu.";is java.net.UnknownHostException->"Adresa serveru nebyla nalezena.";is java.net.ConnectException->"Server není dostupný na zadaném portu.";is IllegalArgumentException,is IllegalStateException->e.message?:"Operace selhala.";else->"Operace se nezdařila (${e.javaClass.simpleName})."}
@@ -203,15 +220,71 @@ class MainActivity: FragmentActivity() {
     private fun refreshDashboard(){if(page==0&&active!=null){body.removeAllViews();dashboard(false)}}
     private fun favorites()=settings.getStringSet("favorites",Catalog.defaults)?.toSet()?:Catalog.defaults
     private fun toggle(t:Tool){val f=favorites().toMutableSet();if(!f.add(t.id))f.remove(t.id);settings.edit().putStringSet("favorites",f).apply();draw()}
+    private val statLabels=linkedMapOf(
+        "diskusage" to "Využití disku", "bandwidthusage" to "Přenos dat",
+        "emailaccounts" to "E-mailové schránky", "sqldatabases" to "Databáze",
+        "addondomains" to "Doplňkové domény", "subdomains" to "Subdomény",
+        "cpanelversion" to "Verze cPanelu", "sharedip" to "Sdílená IP adresa")
+    private val sectionLabels=mapOf("account" to "Informace o účtu", "stats" to "Statistiky", "domains" to "Domény", "email" to "E-maily", "resources" to "Systémové prostředky")
+    private fun valueOf(j:JSONObject?,vararg keys:String):String {
+        if(j==null)return ""
+        for(key in keys){val v=j.opt(key);if(v!=null&&v!=JSONObject.NULL&&v !is JSONObject&&v !is JSONArray){val s=v.toString().trim();if(s.isNotEmpty()&&!s.equals("null",true))return s}}
+        return ""
+    }
+    private fun translatedValue(v:String):String=when(v.lowercase(java.util.Locale.ROOT)){"unlimited","infinity","∞"->"Neomezeno";"true"->"Ano";"false"->"Ne";else->v}
+    private fun stat(id:String):JSONObject?=jsonItems(cache["stats"]).firstOrNull{valueOf(it,"id","name").equals(id,true)}
+    private fun metric(parent:LinearLayout,label:String,j:JSONObject?,bar:Boolean=true){
+        val current=valueOf(j,"count","value","usage","_count")
+        val unit=valueOf(j,"units")
+        val limit=valueOf(j,"max","_max")
+        fun withUnit(v:String):String=if(v.isNotBlank()&&unit.isNotBlank()&&v.toDoubleOrNull()!=null)"$v $unit" else v
+        val maximum=if(limit=="0"&&valueOf(j,"zeroisunlimited") in listOf("1","true"))"Neomezeno" else translatedValue(limit)
+        val display=if(current.isBlank())"Není k dispozici" else translatedValue(withUnit(current))+(if(maximum.isNotBlank())" / ${withUnit(maximum)}" else "")
+        val line=row(parent);line.addView(text(label,14,secondary),LinearLayout.LayoutParams(0,-2,1f));line.addView(text(display,14,fg,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,1f))
+        val percent=valueOf(j,"percent").removeSuffix("%").toDoubleOrNull()
+        if(bar&&current.isNotBlank()&&maximum.isNotBlank()&&maximum!="Neomezeno"&&percent!=null&&percent.isFinite()){
+            parent.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=percent.toInt().coerceIn(0,100)})
+            parent.addView(text("${java.text.NumberFormat.getNumberInstance(java.util.Locale.forLanguageTag("cs-CZ")).format(percent)} %",12,secondary).apply{gravity=Gravity.END})
+        }
+    }
+    private fun infoLine(parent:LinearLayout,label:String,value:String){
+        if(value.isBlank())return
+        val line=row(parent);line.addView(text(label,13,secondary),LinearLayout.LayoutParams(0,-2,1f));line.addView(text(value,14,fg,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,1f))
+    }
+    private fun mainDomain():String=valueOf(cache["domains"] as? JSONObject,"main_domain").ifBlank{valueOf(cache["account"] as? JSONObject,"domain","main_domain")}
+    private fun details(title:String,content:(LinearLayout)->Unit){
+        val l=linear().apply{setPadding(dp(18),dp(8),dp(18),dp(16))};content(l)
+        val scroll=ScrollView(this);scroll.addView(l)
+        AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("Zavřít",null).show()
+    }
+    private fun accountDetails(){details("Podrobnosti účtu"){l->
+        val j=cache["account"] as? JSONObject
+        infoLine(l,"Uživatel",active?.user.orEmpty());infoLine(l,"Hlavní doména",mainDomain());infoLine(l,"Server",active?.url.orEmpty())
+        infoLine(l,"Domovský adresář",valueOf(j,"homedir","home"));infoLine(l,"Balíček hostingu",valueOf(j,"plan","package"));infoLine(l,"IP adresa",valueOf(j,"ip","sharedip").ifBlank{valueOf(stat("sharedip"),"value","count")});infoLine(l,"Verze cPanelu",valueOf(stat("cpanelversion"),"value","count"))
+        val d=cache["domains"] as? JSONObject
+        if(d!=null){for((key,label) in listOf("addon_domains" to "Doplňkové domény","sub_domains" to "Subdomény","parked_domains" to "Aliasy")){
+            val arr=d.optJSONArray(key)?:continue;l.addView(text(label,15,fg,true));if(arr.length()==0)l.addView(text("Žádné",13,secondary));for(i in 0 until minOf(arr.length(),150))l.addView(text(arr.optString(i),14,fg));if(arr.length()>150)l.addView(text("Zobrazeno prvních 150 položek.",12,secondary))
+        }}
+        addButton(l,"Technický výpis účtu"){resultDialog("Technický výpis účtu",cache["account"])}
+        addButton(l,"Technický výpis domén"){resultDialog("Technický výpis domén",cache["domains"])}
+    }}
+    private fun usageDetails(){details("Podrobnosti využití"){l->
+        for((id,label) in statLabels){if(id!="cpanelversion"&&id!="sharedip")metric(l,label,stat(id))}
+        l.addView(text("Systémové prostředky",17,fg,true))
+        if(cache["resources"]==null)l.addView(text("Údaje o CPU a paměti nejsou k dispozici.",13,secondary)) else addButton(l,"Zobrazit CPU, RAM a další limity"){resultDialog("Systémové prostředky",cache["resources"])}
+        addButton(l,"Technický výpis statistik"){resultDialog("Technický výpis statistik",cache["stats"])}
+    }}
     private fun dashboard(load:Boolean=true){
         title(body,"Přehled")
-        body.addView(text(if(syncPending>0)"Synchronizuji ($syncPending zbývá)…" else if(cacheTime>0)"Poslední uložený přehled: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(cacheTime)) else "Přehled zatím nebyl načten.",12,secondary))
-        if(syncErrors.isNotEmpty())body.addView(text("Některá data nejsou aktuální: "+syncErrors.entries.joinToString("; "){"${it.key}: ${it.value}"},12,secondary))
+        body.addView(text(if(syncPending>0)"Aktualizuji údaje…" else if(cacheTime>0)"Poslední uložený přehled: "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT,java.util.Locale.forLanguageTag("cs-CZ")).format(java.util.Date(cacheTime)) else "Přehled zatím nebyl načten.",12,secondary))
+        if(syncErrors.isNotEmpty()){
+            body.addView(text("Některé údaje se nepodařilo aktualizovat.",13,secondary))
+            addButton(body,"Podrobnosti synchronizace"){details("Synchronizace"){l->syncErrors.forEach{(key,error)->l.addView(text("${sectionLabels[key]?:key}: $error",14,fg))}}}
+        }
+        val info=card(body);info.addView(text("Hostingový účet",18,fg,true));infoLine(info,"Uživatel",active?.user.orEmpty());infoLine(info,"Hlavní doména",mainDomain().ifBlank{"Není k dispozici"});addButton(info,"Podrobnosti"){accountDetails()}
+        val usage=card(body);usage.addView(text("Využití hostingu",18,fg,true));metric(usage,"Disk",stat("diskusage"));metric(usage,"E-maily",stat("emailaccounts"),false);metric(usage,"Databáze",stat("sqldatabases"),false);addButton(usage,"Podrobnosti"){usageDetails()}
         body.addView(text("Oblíbené nástroje",16,secondary,true))
-        val selected=(Catalog.tools+imported).filter{it.id in favorites()}.distinctBy{it.id};selected.chunked(2).forEach{pair->val r=row(body);pair.forEach{t->val c=linear().apply{background=shape();setPadding(dp(10),dp(8),dp(10),dp(8))};r.addView(c,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)});c.addView(text(t.title,15,fg,true));c.addView(text(t.id,10,secondary));c.setOnClickListener{openTool(t)};c.setOnLongClickListener{toggle(t);true}}}
-        val stats=card(body);stats.addView(text("Statistiky účtu",18,fg,true));val data=cache["stats"];if(data==null){stats.addView(text("Zatím bez dat — použijte obnovení.",13,secondary))}else renderData(stats,data,true)
-        cache["resources"]?.let{val rc=card(body);rc.addView(text("Limity a prostředky",18,fg,true));renderData(rc,it,true)}
-        val info=card(body);info.addView(text("Obecné informace",18,fg,true));cache["account"]?.let{renderData(info,it)}?:info.addView(text(active?.user?:"",14,secondary));val d=cache["domains"];if(d!=null){val dc=card(body);dc.addView(text("Domény",18,fg,true));renderData(dc,d)}
+        val selected=(Catalog.tools+imported).filter{it.id in favorites()}.distinctBy{it.id};selected.chunked(2).forEach{pair->val r=row(body);pair.forEach{t->val c=linear().apply{background=shape();setPadding(dp(12),dp(12),dp(12),dp(12))};r.addView(c,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)});c.addView(text(t.title,15,fg,true));c.setOnClickListener{openTool(t)};c.setOnLongClickListener{toggle(t);true}}}
     }
     private fun jsonItems(data:Any?,key:String=""):List<JSONObject>{val a=when(data){is JSONArray->data;is JSONObject->data.optJSONArray(key)?:data.optJSONArray("files")?:JSONArray().put(data);else->JSONArray()};return (0 until a.length()).mapNotNull{a.optJSONObject(it)}}
     private fun renderData(parent:LinearLayout,value:Any?,stats:Boolean=false){
@@ -288,6 +361,6 @@ class MainActivity: FragmentActivity() {
     private fun importSchema(uri:Uri){task(label="Načítám OpenAPI…",work={val raw=contentResolver.openInputStream(uri)?.use{Api.bounded(it,20*1024*1024)}?:error("Soubor nelze otevřít.");val root=JSONObject(String(raw,Charsets.UTF_8));val paths=root.getJSONObject("paths");val list=mutableListOf<Tool>();paths.keys().forEach{path->val parts=path.trim('/').split('/');if(parts.size==2&&parts.all{it.matches(Regex("[A-Za-z][A-Za-z0-9_]*"))}){val item=paths.getJSONObject(path);val op=item.optJSONObject("get")?:item.optJSONObject("post");if(op!=null){val fields=mutableListOf<String>();val params=op.optJSONArray("parameters")?:JSONArray();for(i in 0 until params.length()){val prm=params.optJSONObject(i)?:continue;if(prm.optString("in")=="query")fields.add(prm.optString("name"))};list.add(Tool("OpenAPI · ${parts[0]}",op.optString("summary",parts[1]),parts[0],parts[1],fields.joinToString(","),true))}}};require(list.isNotEmpty()){"JSON neobsahuje podporované UAPI endpointy."};list},done={imported=it;toast("Importováno ${it.size} endpointů pro tuto relaci.");draw()})}
     private fun profilesDialog(){val names=profiles.map{it.name+" · "+it.user}+"+ Přidat server";AlertDialog.Builder(this).setTitle("Serverové profily").setItems(names.toTypedArray()){_,i->if(i==profiles.size)profileEditor(null)else{val p=profiles[i];try{vault.save(profiles,p.id);active=p;resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}}.setNegativeButton("Zrušit",null).show()}
     private fun profileEditor(p:Profile?){val l=linear().apply{setPadding(dp(16),dp(10),dp(16),dp(10))};val scroll=ScrollView(this);scroll.addView(l);val dialog=AlertDialog.Builder(this).setView(scroll).setNegativeButton("Zrušit",null).create();onboarding(l,p){dialog.dismiss()};dialog.show()}
-    private fun settingsDialog(){val choices=arrayOf("Přidat / přepnout server","Upravit aktuální profil","Odebrat aktuální profil","Tmavý režim","Světlý režim","Podle systému","O aplikaci","Zabezpečení (otisk / PIN)","Zamknout a ukončit");AlertDialog.Builder(this).setTitle("Nastavení").setItems(choices){_,i->when(i){0->profilesDialog();1->profileEditor(active);2->{val p=active?:return@setItems;confirm("Odebrat místní profil ${p.name}? Token na serveru zůstane platný."){try{val next=profiles.filterNot{it.id==p.id};vault.save(next,next.firstOrNull()?.id?:"");vault.clearCache(p.id);profiles=next.toMutableList();active=next.firstOrNull();resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}};in 3..5->{settings.edit().putString("theme",listOf("dark","light","system")[i-3]).apply();dark=when(i){3->true;4->false;else->(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES};draw()};6->AlertDialog.Builder(this).setTitle("STRÁNKY.DEV PANEL").setMessage("0.0.1.0b · Beta\nMichal Holcr\nhttps://stranky.dev\ndevelopers@stranky.dev\n\nNativní Android klient cPanel UAPI.").setPositiveButton("OK",null).show();7->securitySettings();8->{if(lockEnabled)finishAndRemoveTask()else securitySettings()}}}.show()}
+    private fun settingsDialog(){val choices=arrayOf("Přidat / přepnout server","Upravit aktuální profil","Odebrat aktuální profil","Tmavý režim","Světlý režim","Podle systému","O aplikaci","Zabezpečení (otisk / PIN)","Zamknout a ukončit");AlertDialog.Builder(this).setTitle("Nastavení").setItems(choices){_,i->when(i){0->profilesDialog();1->profileEditor(active);2->{val p=active?:return@setItems;confirm("Odebrat místní profil ${p.name}? Token na serveru zůstane platný."){try{val next=profiles.filterNot{it.id==p.id};vault.save(next,next.firstOrNull()?.id?:"");vault.clearCache(p.id);profiles=next.toMutableList();active=next.firstOrNull();resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}};in 3..5->{settings.edit().putString("theme",listOf("dark","light","system")[i-3]).apply();dark=when(i){3->true;4->false;else->(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES};draw()};6->AlertDialog.Builder(this).setTitle("STRÁNKY.DEV PANEL").setMessage("0.0.1.0b R3 · Beta\nMichal Holcr\nhttps://stranky.dev\ndevelopers@stranky.dev\n\nNativní Android klient cPanel UAPI.").setPositiveButton("OK",null).show();7->securitySettings();8->{if(lockEnabled)finishAndRemoveTask()else securitySettings()}}}.show()}
     @Deprecated("Legacy activity result used for compatibility") override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(!unlocked)return;val uri=data?.data;if(resultCode!=RESULT_OK||uri==null){pendingUpload=null;pendingText=null;return};when(requestCode){101->{val pending=pendingUpload;pendingUpload=null;if(pending==null||pending.first.id!=active?.id)return;val(p,d)=pending;var name="upload";contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())name=it.getString(0)};if(!validFileName(name))return;confirm("Nahrát $name do $d na ${p.name}? Soubor může přepsat existující položku."){task(label="Nahrávám…",work={contentResolver.openInputStream(uri)?.use{Api(p).upload(d,name,it)}?:error("Soubor nelze otevřít.")},done={toast("Nahráno.");draw()})}};102->{val pending=pendingText;pendingText=null;if(pending==null||pending.first.id!=active?.id)return;task(label="Ukládám do telefonu…",work={contentResolver.openOutputStream(uri,"wt")?.use{it.write(pending.second.toByteArray(Charsets.UTF_8))}?:error("Soubor nelze uložit.")},done={toast("Text uložen.")})};103->importSchema(uri)}}
 }
