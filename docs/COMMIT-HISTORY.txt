@@ -1,0 +1,9 @@
+2026-12-10 | be2c400 | STRANKY.DEV PANEL - Beta R2
+2026-12-10 | 8aef5f6 | Fix Android SDK build
+2026-12-10 | 9cdbbfb | Fix Kotlin textSize type
+2026-12-10 | 079b8e7 | R3 - Simplified Czech dashboard
+2026-12-10 | 00f5316 | R4 - Larger logo, icons, About and screenshots
+2026-12-10 | 4b63f7a | R5 - Aurora UI, Roundcube, Support and Service Status
+2026-12-10 | aca1ffe | R5: Fix Webmail SSO, cookies and Roundcube
+2026-12-10 | 5a466ea | R5 SSO2 - Fullscreen Webmail and diagnostics
+2026-12-10 | 8445a44 | R6 - 1.0.2.0 WP Engine

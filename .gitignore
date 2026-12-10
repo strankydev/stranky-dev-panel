@@ -4,3 +4,19 @@
 local.properties
 *.jks
 *.keystore
+
+# STRANKY.DEV local artifacts
+.gradle/
+**/build/
+local.properties
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.apk
+*.aab
+*.log
+.DS_Store

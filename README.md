@@ -43,3 +43,9 @@ java -jar /tmp/panel-check.jar
 ```
 
 Samostatný čtecí test serveru: `python scripts/test-cpanel.py`. Token se zadává interaktivně. Viz také `docs/API-NOTES.md` a `docs/product-spec.md`.
+
+## Dokumentace
+- [Changelog](CHANGELOG.md)
+- [Historie commitů](docs/COMMIT-HISTORY.txt)
+- [Licence](LICENSE)
+- [Bezpečnost](SECURITY.md)
