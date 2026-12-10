@@ -131,7 +131,7 @@ class MainActivity: FragmentActivity() {
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun linear(vertical:Boolean=true)=LinearLayout(this).apply { orientation=if(vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
     private fun shape(color:Int=surface, radius:Int=12)=GradientDrawable().apply { setColor(color);cornerRadius=dp(radius).toFloat();setStroke(dp(1),border) }
-    private fun text(s:String,size:Int=15,color:Int=fg,bold:Boolean=false)=TextView(this).apply { text=s;textSize=size;setTextColor(color);if(bold)setTypeface(null,Typeface.BOLD);setPadding(0,dp(5),0,dp(5)) }
+    private fun text(s:String,size:Int=15,color:Int=fg,bold:Boolean=false)=TextView(this).apply { text=s;textSize=size.toFloat();setTextColor(color);if(bold)setTypeface(null,Typeface.BOLD);setPadding(0,dp(5),0,dp(5)) }
     private fun button(s:String,on:()->Unit)=Button(this).apply { text=s;isAllCaps=false;setTextColor(blue);background=shape();setPadding(dp(10),dp(6),dp(10),dp(6));minHeight=dp(44);setOnClickListener{on()} }
     private fun addButton(parent:LinearLayout,s:String,on:()->Unit){parent.addView(button(s,on),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})}
     private fun row(parent:LinearLayout):LinearLayout=linear(false).apply { gravity=Gravity.CENTER_VERTICAL;parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)}) }
