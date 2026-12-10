@@ -408,35 +408,137 @@ class MainActivity: FragmentActivity() {
         watch(search){show(it)};if(cache.containsKey("email"))show("")
         task(work={Api(p).call("Email","list_pops_with_disk")},done={cache["email"]=it;persistCache();show(search.text.toString())},failed={list.addView(text(it,14,secondary))})
     }
-    private fun openMailbox(p:Profile,address:String){
+    private fun openMailbox(p:Profile,address:String,direct:Boolean=false){
         if(webmailLoading||webmailDialog!=null)return
         webmailLoading=true
-        task(p,label="Otevírám webmail…",work={WebmailSession.create(p,address)},done={session->webmailLoading=false;showWebmail(address,session)},failed={message->webmailLoading=false;AlertDialog.Builder(this).setTitle("Webmail nelze automaticky otevřít").setMessage(message+"\nMůžete otevřít přihlašovací stránku webmailu ručně.").setNegativeButton("Zrušit",null).setPositiveButton("Otevřít webmail"){_,_->val host=java.net.URI(Endpoint.normalize(p.url)).host;showWebmail(address,null,java.net.URI("https",null,host,2096,null,null,null).toASCIIString())}.show()})
+        task(p,label="Otevírám webmail…",work={WebmailSession.create(p,address,direct)},done={session->
+            webmailLoading=false;showWebmail(p,address,session)
+        },failed={
+            webmailLoading=false
+            AlertDialog.Builder(this).setTitle("Webmail nelze automaticky otevřít")
+                .setMessage("Server neposkytl jednorázovou přihlašovací relaci. Můžete zkusit ruční přihlášení.")
+                .setNegativeButton("Zrušit",null)
+                .setPositiveButton("Otevřít webmail"){_,_->showWebmail(p,address,null)}.show()
+        })
     }
-    private fun showWebmail(address:String,session:WebmailSession?,manualOrigin:String=""){
-        if(webmailDialog!=null)return
-        val origin=session?.origin?:manualOrigin;val trusted=Uri.parse(origin)
-        fun allowed(uri:Uri)=uri.scheme.equals("https",true)&&uri.host.equals(trusted.host,true)&&uri.port==2096&&uri.userInfo==null
-        val container=linear().apply{setBackgroundColor(bg)};val controls=row(container);val view=WebView(this);webmail=view
+    private fun showWebmail(p:Profile,address:String,session:WebmailSession?){
+        if(webmailDialog!=null||isFinishing||isDestroyed)return
+        val origin=session?.origin?:WebmailSession.WEBMAIL_URL
+        fun allowed(uri:Uri)=runCatching{WebmailSession.allows(java.net.URI(uri.toString()),session?.directOrigin)}.getOrDefault(false)
+        val container=linear().apply{setBackgroundColor(bg)}
+        val controls=row(container);val view=WebView(this);webmail=view
+        var afterClose:(()->Unit)?=null
+        fun reopen(action:()->Unit){afterClose=action;webmailDialog?.dismiss()}
         controls.addView(button("← Zpět"){webmailDialog?.dismiss()},LinearLayout.LayoutParams(0,-2,1f))
-        controls.addView(button("Roundcube"){view.loadUrl(session?.roundcubeUrl?:"$origin/3rdparty/roundcube/index.php")},LinearLayout.LayoutParams(0,-2,1f))
-        container.addView(text(address,14,fg,true));container.addView(view,LinearLayout.LayoutParams(-1,0,1f))
-        view.settings.apply{javaScriptEnabled=true;domStorageEnabled=true;allowFileAccess=false;allowContentAccess=false;mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW;javaScriptCanOpenWindowsAutomatically=false;setSupportMultipleWindows(false);cacheMode=WebSettings.LOAD_NO_CACHE;saveFormData=false}
+        controls.addView(button("Roundcube"){
+            val current=view.url?.let{Uri.parse(it)}
+            val token=current?.takeIf{allowed(it)}?.let{WebmailSession.tokenFromPath(it.path)}
+            if(current!=null&&token!=null){
+                val authority=current.encodedAuthority
+                view.loadUrl("https://$authority$token/3rdparty/roundcube/index.php")
+            }else if(session!=null){reopen{openMailbox(p,address,origin==session.directOrigin)}}
+            else view.loadUrl(WebmailSession.WEBMAIL_URL)
+        },LinearLayout.LayoutParams(0,-2,1f))
+        container.addView(text(address,14,fg,true))
+        val actions=row(container)
+        actions.addView(button("Znovu SSO"){reopen{openMailbox(p,address)}},LinearLayout.LayoutParams(0,-2,1f))
+        actions.addView(button("SSO :2096"){reopen{openMailbox(p,address,true)}},LinearLayout.LayoutParams(0,-2,1f))
+        actions.addView(button("Ruční login"){reopen{showWebmail(p,address,null)}},LinearLayout.LayoutParams(0,-2,1f))
+        val progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;isIndeterminate=true}
+        container.addView(progress,LinearLayout.LayoutParams(-1,dp(4)))
+        val feedback=text("Připojuji k webmailu…",13,secondary)
+        container.addView(feedback,LinearLayout.LayoutParams(-1,-2))
+        container.addView(view,LinearLayout.LayoutParams(-1,0,1f))
+        view.setBackgroundColor(Color.WHITE)
+        view.settings.apply{
+            javaScriptEnabled=true;domStorageEnabled=true;loadsImagesAutomatically=true
+            useWideViewPort=true;loadWithOverviewMode=true
+            allowFileAccess=false;allowContentAccess=false
+            mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            javaScriptCanOpenWindowsAutomatically=false;setSupportMultipleWindows(false)
+            cacheMode=WebSettings.LOAD_DEFAULT;saveFormData=false
+        }
         WebView.setWebContentsDebuggingEnabled(false)
-        val cookies=CookieManager.getInstance();cookies.setAcceptCookie(true);cookies.setAcceptThirdPartyCookies(view,false)
+        val cookies=CookieManager.getInstance();cookies.setAcceptCookie(true);cookies.setAcceptThirdPartyCookies(view,true)
         var redirected=false
+        var failed=false
+        var loading=true
+        var disposed=false
+        fun showError(message:String){
+            if(disposed)return
+            failed=true;loading=false;progress.visibility=View.GONE
+            feedback.text=message;feedback.visibility=View.VISIBLE
+            view.stopLoading()
+        }
+        val timeout=Runnable{if(loading&&!disposed)showError("Webmail neodpověděl. Zkuste znovu SSO, port 2096 nebo ruční přihlášení.")}
+        fun beginLoading(){
+            if(disposed)return
+            failed=false;loading=true;progress.isIndeterminate=true;progress.visibility=View.VISIBLE
+            feedback.text="Načítám webmail…";feedback.visibility=View.VISIBLE
+            timer.removeCallbacks(timeout);timer.postDelayed(timeout,30000L)
+        }
         view.webViewClient=object:WebViewClient(){
-            override fun shouldOverrideUrlLoading(v:WebView,request:WebResourceRequest):Boolean=!allowed(request.url)
-            override fun shouldInterceptRequest(v:WebView,request:WebResourceRequest):WebResourceResponse?=if(!allowed(request.url))WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),java.io.ByteArrayInputStream(byteArrayOf()))else null
+            override fun shouldOverrideUrlLoading(v:WebView,request:WebResourceRequest):Boolean{
+                if(allowed(request.url))return false
+                if(request.isForMainFrame)showError("Webmail přesměroval na nepovolenou adresu. Zkuste SSO :2096 nebo ruční přihlášení.")
+                return true
+            }
+            override fun shouldInterceptRequest(v:WebView,request:WebResourceRequest):WebResourceResponse?{
+                val scheme=request.url.scheme.orEmpty().lowercase(java.util.Locale.ROOT)
+                if(!request.isForMainFrame&&scheme in setOf("data","blob","about"))return null
+                if(allowed(request.url))return null
+                if(request.isForMainFrame)v.post{if(!disposed)showError("Webmail přesměroval mimo povolené HTTPS adresy.")}
+                return WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),java.io.ByteArrayInputStream(byteArrayOf()))
+            }
+            override fun onPageStarted(v:WebView,url:String,favicon:Bitmap?){beginLoading()}
             override fun onPageFinished(v:WebView,url:String){
-                val u=Uri.parse(url);if(session!=null&&!redirected&&allowed(u)&&u.path.orEmpty().startsWith(session.token+"/webmail/")){redirected=true;v.loadUrl(session.roundcubeUrl)}
+                if(disposed||failed||v.url!=url)return
+                val u=Uri.parse(url);val token=WebmailSession.tokenFromPath(u.path)
+                // Prefer the actual token and authority after the login redirect.
+                if(!redirected&&allowed(u)&&token!=null&&u.path.orEmpty().startsWith("$token/webmail/")){
+                    redirected=true;cookies.flush()
+                    v.loadUrl("https://${u.encodedAuthority}$token/3rdparty/roundcube/index.php");return
+                }
+                loading=false;timer.removeCallbacks(timeout);progress.visibility=View.GONE
+                cookies.flush()
+                if(session!=null&&(token==null||u.path.orEmpty().trimEnd('/').endsWith("/login"))){
+                    feedback.text="SSO nemuselo proběhnout. Zkuste SSO :2096 nebo ruční přihlášení.";feedback.visibility=View.VISIBLE
+                }else feedback.visibility=View.GONE
+            }
+            override fun onReceivedError(v:WebView,request:WebResourceRequest,error:android.webkit.WebResourceError){
+                if(request.isForMainFrame)showError("Webmail se nepodařilo načíst (síťová chyba ${error.errorCode}).")
+            }
+            override fun onReceivedHttpError(v:WebView,request:WebResourceRequest,response:WebResourceResponse){
+                if(request.isForMainFrame)showError("Webmail vrátil HTTP ${response.statusCode}. Zkuste jiné přihlášení.")
+            }
+            override fun onReceivedSslError(v:WebView,handler:android.webkit.SslErrorHandler,error:android.net.http.SslError){
+                handler.cancel();showError("HTTPS certifikát Webmailu není důvěryhodný. Připojení bylo zastaveno.")
             }
         }
-        view.webChromeClient=WebChromeClient()
+        view.webChromeClient=object:WebChromeClient(){
+            override fun onProgressChanged(v:WebView,newProgress:Int){
+                if(loading&&!disposed&&!failed){progress.isIndeterminate=false;progress.progress=newProgress}
+            }
+        }
         val dialog=AlertDialog.Builder(this).setView(container).create();webmailDialog=dialog
-        dialog.setOnDismissListener{view.stopLoading();view.clearHistory();view.clearCache(true);cookies.removeAllCookies{cookies.flush()};android.webkit.WebStorage.getInstance().deleteAllData();container.removeView(view);view.destroy();webmail=null;webmailDialog=null}
+        dialog.setOnDismissListener{
+            disposed=true;timer.removeCallbacks(timeout);view.stopLoading();view.clearHistory();view.clearCache(true)
+            container.removeView(view);view.destroy();webmail=null;webmailDialog=null;webmailLoading=true
+            // Isolate successive mailboxes. Do not clear cookies during an active login.
+            android.webkit.WebStorage.getInstance().deleteAllData()
+            cookies.removeAllCookies{
+                cookies.flush();webmailLoading=false
+                if(!isFinishing&&!isDestroyed&&active?.id==p.id)afterClose?.invoke()
+            }
+        }
         dialog.show();dialog.window?.setLayout(-1,-1)
-        cookies.removeAllCookies{if(webmail===view){if(session!=null)view.postUrl(session.loginUrl,session.postBody())else view.loadUrl("$origin/")}}
+        beginLoading()
+        cookies.removeAllCookies{
+            if(!disposed&&webmail===view){
+                cookies.flush();beginLoading()
+                if(session!=null)view.postUrl(session.loginUrl,session.postBody())else view.loadUrl(WebmailSession.WEBMAIL_URL)
+            }
+        }
     }
     private fun emailActions(address:String){if(!address.contains('@')){toast("Systémová schránka — změna není nabízena.");return};val actions=arrayOf("Změnit heslo","Změnit kvótu","Pozastavit příjem","Obnovit příjem","Pozastavit odesílání","Obnovit odesílání","Smazat schránku");val fs=arrayOf("passwd_pop","edit_pop_quota","suspend_incoming","unsuspend_incoming","suspend_outgoing","unsuspend_outgoing","delete_pop");AlertDialog.Builder(this).setTitle(address).setItems(actions){_,i->if(i<2)emailForm(address,fs[i])else{val p=active?:return@setItems;confirm("${actions[i]}: $address? ${if(i==6)"E-maily mohou být trvale odstraněny." else ""}"){val params=if(i==6)mapOf("email" to address.substringBefore('@'),"domain" to address.substringAfter('@'))else mapOf("email" to address);mutate(p,"Email",fs[i],params)}}}.show()}
     private fun emailForm(address:String?,fn:String){val p=active?:return;val layout=linear().apply{setPadding(dp(18),dp(12),dp(18),dp(12))};val mail=field(layout,"Název schránky",address?.substringBefore('@')?:"");val domain=field(layout,"Doména",address?.substringAfter('@')?:"");if(address!=null){mail.isEnabled=false;domain.isEnabled=false};val password=if(fn!="edit_pop_quota")field(layout,"Nové heslo","",true) else null;val quota=if(fn!="passwd_pop")field(layout,"Kvóta v MB (0 = neomezeně)","1024")else null
