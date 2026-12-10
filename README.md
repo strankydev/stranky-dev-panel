@@ -1,6 +1,6 @@
-# STRÁNKY.DEV PANEL · 1.0.5.0 · R9 (kandidát)
+# STRÁNKY.DEV PANEL · 1.0.6.0 · R10 (kandidát)
 
-Revize 9: kontrola nové verze při spuštění s upozorněním, WordPress WebView, webová relace a diagnostika, zachovaný biometrický zámek. Rozpracovaný nativní Android klient cPanelu. Toto je zdrojový projekt beta verze, nikoli sestavený APK. Android 8.0+ (API 26), compile/target SDK 35, Kotlin 2.0.21, AGP 8.7.3, JDK 17. V první betě používáme nativní Android Views a HTTPSURLConnection místo doporučeného Compose/Retrofit; šifrovanou cache místo Room. Zachováváme původní sekce a barvy ze specifikace.
+Revize 10: klasické GUI formuláře místo API konzole s automatickým načítáním nabídek (domény, schránky, databáze, PHP verze), oprava diagnostiky Cron a LangPHP, WordPress WebView, webová relace a diagnostika, zachovaný biometrický zámek. Rozpracovaný nativní Android klient cPanelu. Toto je zdrojový projekt beta verze, nikoli sestavený APK. Android 8.0+ (API 26), compile/target SDK 35, Kotlin 2.0.21, AGP 8.7.3, JDK 17. V první betě používáme nativní Android Views a HTTPSURLConnection místo doporučeného Compose/Retrofit; šifrovanou cache místo Room. Zachováváme původní sekce a barvy ze specifikace.
 
 ## Sestavení
 
@@ -28,7 +28,7 @@ V aplikaci zadejte `cpanel.stranky.dev`, port 2083 (doplní se automaticky), už
 - Více profilů, AES-GCM s Android Keystore, přepínání účtu a vzhledu, oblíbené nástroje.
 - Šifrovaná cache údajů přehledu a schránek pro každý profil; čas posledního uložení a stav synchronizace. Cache není databází Room a neobsahuje obsah souborů.
 - Formuláře pro e-maily; procházení adresářů, textový editor, textový export, multipart upload. Rozšíření: mkdir/mkfile, přejmenování, přesun, kopie, CHMOD, ZIP, extrakce, koš.
-- 56 přednastavených operací v katalogu, obecná konzole UAPI/API 2, import základního OpenAPI JSON během relace, diagnostika 15 čtecích operací. Přednastavení nejsou garancí dostupnosti na serveru. Rozšířené moduly zatím převážně používají obecné formuláře a JSON výstupy.
+- 56 přednastavených operací v katalogu, každá jako klasický formulář s českým popisem a popsanými parametry; nabídky (domény, schránky, databáze, PHP verze) se načítají automaticky. Obecná konzole pro vlastní API požadavek zůstává jen jako pokročilá volba, import základního OpenAPI JSON během relace, diagnostika 15 čtecích operací. Přednastavení nejsou garancí dostupnosti na serveru. Rozšířené moduly zatím převážně používají obecné formuláře a JSON výstupy. Cron se volá přes API 2 (`listcron`), protože UAPI ekvivalent neexistuje; `php_get_vhost_versions` je funkce pro resellery, diagnostika ověřuje `php_get_installed_versions`.
 
 ## Biometrický zámek
 
