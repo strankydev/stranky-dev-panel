@@ -128,7 +128,7 @@ class MainActivity: FragmentActivity() {
     private fun checkForUpdate(manual: Boolean = false) {
         if (updateChecked && !manual) return
         updateChecked = true
-        val current = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.4.0" } catch (_: Exception) { "1.0.4.0" }
+        val current = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.6.0" } catch (_: Exception) { "1.0.6.0" }
         worker.execute {
             val release = try { UpdateCheck.latest() } catch (_: Exception) { null }
             runOnUiThread {
@@ -218,8 +218,8 @@ class MainActivity: FragmentActivity() {
     private fun about(){
         addButton(body,"← Zpět"){leaveAbout()};title(body,"O aplikaci")
         val intro=card(body);iconHeading(intro,"STRÁNKY.DEV PANEL",R.drawable.ic_info,20)
-        val version=try{packageManager.getPackageInfo(packageName,0).versionName?:"1.0.4.0"}catch(_:Exception){"1.0.4.0"}
-        intro.addView(text("Verze $version • R9 • WordPress WebView",14,blue,true));intro.addView(text("Nativní Android aplikace pro vzdálenou správu hostingových účtů cPanel pomocí UAPI, API 2, Softaculous a webového WP Toolkit.",14,secondary))
+        val version=try{packageManager.getPackageInfo(packageName,0).versionName?:"1.0.6.0"}catch(_:Exception){"1.0.6.0"}
+        intro.addView(text("Verze $version • R10 • WordPress WebView",14,blue,true));intro.addView(text("Nativní Android aplikace pro vzdálenou správu hostingových účtů cPanel pomocí UAPI, API 2, Softaculous a webového WP Toolkit.",14,secondary))
         addButton(intro,"Zkontrolovat aktualizace"){checkForUpdate(manual=true)}
         val authors=card(body);iconHeading(authors,"Autoři a vývoj",R.drawable.ic_user);authors.addView(text("Michal Holcr",17,fg,true));authors.addView(text("Vývojář / vlastník • STRÁNKY.DEV",14,secondary));authors.addView(text("Vývoj s asistencí ChatGPT (OpenAI).",13,secondary));linkButton(authors,"Web STRÁNKY.DEV",R.drawable.ic_globe,"https://stranky.dev/")
         val support=card(body);supportLinks(support)
@@ -260,7 +260,7 @@ class MainActivity: FragmentActivity() {
             controls.addView(iconButton(R.drawable.ic_refresh,"Obnovit přehled"){draw();preload()},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(5)})
             controls.addView(iconButton(R.drawable.ic_settings,"Nastavení"){settingsDialog()},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(5)})
         }
-        status=text(if(active==null)"1.0.4.0 · WP Engine  •  Připojení k hostingu" else "",12,secondary)
+        status=text(if(active==null)"1.0.6.0 · R10 · WP Engine  •  Připojení k hostingu" else "",12,secondary)
         root.addView(status)
         val scroll=ScrollView(this).apply{isFillViewport=true};body=linear();scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         if(page==4){about();return}
@@ -327,7 +327,7 @@ class MainActivity: FragmentActivity() {
             }catch(e:Exception){toast(errorMessage(e))}
         };parent.addView(text("Token vytvoříte v cPanelu → Security → Manage API Tokens. HTTPS je povinné; neplatné certifikáty nejsou přijímány.",13,secondary))
     }
-    private fun resetProfile(){wpWebDialog?.dismiss();wpPassword=null;wpSites=null;wpProblem=null;wpAttempted=false;wpDiagnostic=null;syncEpoch++;cache.clear();cacheTime=0;syncPending=0;syncErrors.clear();dir="";home="";pendingUpload=null;pendingText=null}
+    private fun resetProfile(){wpWebDialog?.dismiss();wpPassword=null;wpSites=null;wpProblem=null;wpAttempted=false;wpDiagnostic=null;syncEpoch++;cache.clear();cacheTime=0;syncPending=0;syncErrors.clear();suggestionCache.clear();dir="";home="";pendingUpload=null;pendingText=null}
     private fun restoreCache(){val p=active?:return;try{val j=vault.loadCache(p.id)?:return;cacheTime=j.optLong("timestamp");j.keys().forEach{k->if(k!="timestamp")cache[k]=j.opt(k).takeUnless{it==JSONObject.NULL}};updateHome(cache["account"])}catch(_:Exception){vault.clearCache(p.id)}}
     private fun persistCache(){val p=active?:return;try{vault.saveCache(p.id,cache);cacheTime=System.currentTimeMillis()}catch(_:Exception){/* RAM data remain usable */}}
     private fun updateHome(result:Any?){if(result is JSONObject){home=result.optString("homedir",result.optString("home",""));if(dir.isEmpty())dir=home}}
@@ -919,27 +919,178 @@ class MainActivity: FragmentActivity() {
         }}.show()
     }
     private fun readText(p:Profile,full:String,name:String,download:Boolean){val parent=full.substringBeforeLast('/',dir.ifBlank{"."});task(work={val result=Api(p).call("Fileman","get_file_content",mapOf("dir" to parent,"file" to name,"to_charset" to "utf-8"));val j=result as? JSONObject ?: error("Soubor nelze otevřít jako text.");if(!j.has("content")||j.isNull("content"))error("Server neposkytl textový obsah.");j.getString("content")},done={content->if(download){pendingText=p to content;startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,name)},102)}else{val l=linear();val edit=field(l,"$parent/$name",content,false,true);edit.typeface=Typeface.MONOSPACE;edit.minLines=12;val scroll=ScrollView(this);scroll.addView(l);AlertDialog.Builder(this).setTitle("Textový editor").setView(scroll).setNegativeButton("Zrušit",null).setPositiveButton("Uložit"){_,_->confirm("Přepsat $full? Doporučujeme předem zálohovat."){mutate(p,"Fileman","save_file_content",mapOf("dir" to parent,"file" to name,"content" to edit.text.toString(),"from_charset" to "utf-8","to_charset" to "utf-8"))}}.show()}})}
-    private fun tools(){title(body,"Všechny nástroje");val search=field(body,"Vyhledat nástroj nebo API");val buttons=row(body);buttons.addView(button("API konzole"){console()},LinearLayout.LayoutParams(0,-2,1f));buttons.addView(button("Import OpenAPI"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},103)},LinearLayout.LayoutParams(0,-2,1f));addButton(body,"Diagnostika API (pouze čtení)"){diagnostics()};linkButton(body,"Oficiální cPanel API dokumentace",R.drawable.ic_globe,"https://api.docs.cpanel.net/");addButton(body,"O aplikaci"){showAbout()};addButton(body,"Stav služeb"){showExtra(5)};addButton(body,"Kontakt a podpora"){showExtra(6)};val list=linear();body.addView(list)
-        fun show(q:String){list.removeAllViews();(Catalog.tools+imported).distinctBy{it.id}.filter{(it.title+" "+it.id+" "+it.group).contains(q,true)}.groupBy{it.group}.forEach{(group,items)->list.addView(text(group,19,secondary,true));items.forEach{t->val c=card(list);val r=row(c);r.addView(iconView(toolIcon(t)),LinearLayout.LayoutParams(dp(26),dp(26)).apply{marginEnd=dp(10)});val label=linear();r.addView(label,LinearLayout.LayoutParams(0,-2,1f));label.addView(text(t.title,16,fg,true));label.addView(text(t.id+(if(t.legacy)" · API 2" else " · UAPI"),11,secondary));label.setOnClickListener{openTool(t)};c.setOnClickListener{openTool(t)};c.isFocusable=true;r.addView(button(if(t.id in favorites())"★" else "☆"){toggle(t)})}}}
+    private fun tools(){title(body,"Všechny nástroje");val search=field(body,"Vyhledat nástroj nebo API");val buttons=row(body);buttons.addView(button("Vlastní API požadavek"){console()},LinearLayout.LayoutParams(0,-2,1f));buttons.addView(button("Import OpenAPI"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},103)},LinearLayout.LayoutParams(0,-2,1f));addButton(body,"Diagnostika API (pouze čtení)"){diagnostics()};linkButton(body,"Oficiální cPanel API dokumentace",R.drawable.ic_globe,"https://api.docs.cpanel.net/");addButton(body,"O aplikaci"){showAbout()};addButton(body,"Stav služeb"){showExtra(5)};addButton(body,"Kontakt a podpora"){showExtra(6)};val list=linear();body.addView(list)
+        fun show(q:String){list.removeAllViews();(Catalog.tools+imported).distinctBy{it.id}.filter{(it.title+" "+it.id+" "+it.group+" "+it.description).contains(q,true)}.groupBy{it.group}.forEach{(group,items)->list.addView(text(group,19,secondary,true));items.forEach{t->val c=card(list);val r=row(c);r.addView(iconView(toolIcon(t)),LinearLayout.LayoutParams(dp(26),dp(26)).apply{marginEnd=dp(10)});val label=linear();r.addView(label,LinearLayout.LayoutParams(0,-2,1f));label.addView(text(t.title,16,fg,true));label.addView(text(t.id+(if(t.legacy)" · API 2" else " · UAPI"),11,secondary));if(t.description.isNotBlank())label.addView(text(t.description,12,secondary));label.setOnClickListener{openTool(t)};c.setOnClickListener{openTool(t)};c.isFocusable=true;r.addView(button(if(t.id in favorites())"★" else "☆"){toggle(t)})}}}
         watch(search){show(it)};show("")
     }
     private fun diagnostics(){val p=active?:return
         val probes=Catalog.probes
         task(label="Ověřuji ${probes.size} API funkcí…",work={val lines=mutableListOf<String>();var ok=0
-            for(probe in probes){val outcome=runCatching{Api(p).call(probe.module,probe.function,probe.params)}
+            for(probe in probes){val outcome=runCatching{Api(p).call(probe.module,probe.function,probe.params,legacy=probe.legacy)}
                 if(outcome.isSuccess){ok++;lines.add("OK  ${probe.module}/${probe.function}")}
-                else {val e=outcome.exceptionOrNull()!!;lines.add("NEOVĚŘENO  ${probe.module}/${probe.function}: ${errorMessage(e)}");if(e is java.io.IOException || errorMessage(e).contains("HTTP 401") || errorMessage(e).contains("HTTP 403"))break}
+                else {val e=outcome.exceptionOrNull()!!;val note=when(probe.module){ "Cron"->" (Cron nemá UAPI, volá se přes API 2; na některých serverech je pro API token zakázaný.)"; "LangPHP"->" (Ověřuje se php_get_installed_versions; php_get_vhost_versions je funkce pro resellery.)"; else->"" };lines.add("NEOVĚŘENO  ${probe.module}/${probe.function}: ${errorMessage(e)}$note");if(e is java.io.IOException || errorMessage(e).contains("HTTP 401") || errorMessage(e).contains("HTTP 403"))break}
             };"Úspěšné: $ok / ${probes.size}\nProvedeno: ${lines.size}\n\n"+lines.joinToString("\n")
         },done={report->AlertDialog.Builder(this).setTitle("Diagnostika • ${p.name}").setMessage(report).setPositiveButton("Zavřít",null).show()})
     }
     private fun openTool(t:Tool){when(t.id){"Email/list_pops_with_disk"->{page=1;draw()};"Fileman/list_files"->{page=2;draw()};else->console(t)}}
-    private fun console(t:Tool?=null){val p=active?:return;val l=linear().apply{setPadding(dp(16),dp(10),dp(16),dp(10))};l.addView(text("API konzole • ${p.name}",14,secondary));val m=field(l,"Modul",t?.module?:"");val f=field(l,"Funkce",t?.function?:"");val legacy=CheckBox(this).apply{text="cPanel API 2 (legacy)";setTextColor(fg);isChecked=t?.legacy?:false};l.addView(legacy)
-        val form=linkedMapOf<String,EditText>();t?.fields?.split(',')?.filter{it.isNotBlank()}?.forEach{k->form[k]=field(l,k,if(t.id=="StatsBar/get_stats"&&k=="display")Catalog.stats else "",Regex("(?i)pass|secret|token|key").containsMatchIn(k))}
-        val extra=field(l,"Další parametry (JSON objekt)","{}",false,true);val write=CheckBox(this).apply{text="POST (změna / citlivé parametry)";setTextColor(fg);isChecked=t?.write?:true};l.addView(write);l.addView(text("Před každým voláním potvrďte skutečný endpoint. Některé funkce závisí na verzi, oprávněních a pluginech serveru. API konzole nezobrazuje přístupový token.",13,secondary));val scroll=ScrollView(this);scroll.addView(l)
-        AlertDialog.Builder(this).setTitle(t?.title?:"Vlastní API požadavek").setView(scroll).setNegativeButton("Zrušit",null).setPositiveButton("Připravit"){_,_->try{val module=Endpoint.checkName(m.text.toString().trim());val fn=Endpoint.checkName(f.text.toString().trim());val obj=JSONObject(extra.text.toString());val params=linkedMapOf<String,String>();form.forEach{(k,v)->if(v.text.isNotEmpty())params[k]=v.text.toString()};obj.keys().forEach{k->val v=obj.get(k);params[k]=if(v is JSONObject||v is JSONArray)v.toString() else v.toString()};require(params.keys.none{it.startsWith("cpanel_jsonapi_")}){"Rezervovaný parametr."};val post=write.isChecked||t?.write==true||params.keys.any{Regex("(?i)pass|secret|token|content|key").containsMatchIn(it)};confirm("Server: ${p.url}\n${if(post)"POST" else "GET"} ${if(legacy.isChecked)"API 2" else "UAPI"} $module/$fn\nOperace může změnit hosting. Pokračovat?"){task(label="Volám $module/$fn…",work={Api(p).call(module,fn,params,post,legacy.isChecked)},done={result->if(post){resetProfileAfterWrite();vault.clearCache(p.id);preload()};resultDialog("$module/$fn",result)})}}catch(e:Exception){toast("Neplatné parametry: ${errorMessage(e)}")}}.show()
+    // Nabídky pro rozbalovací pole: domény a schránky z cache přehledu,
+    // databáze, uživatelé a PHP verze se načtou ze serveru při otevření nástroje.
+    private var suggestionCache = mutableMapOf<String, List<String>>()
+    private fun domainsFromCache(): List<String> {
+        val d = cache["domains"] as? JSONObject ?: return listOfNotNull(mainDomain().takeIf { it.isNotBlank() })
+        val out = mutableListOf<String>()
+        valueOf(d, "main_domain").takeIf { it.isNotBlank() }?.let { out.add(it) }
+        for (key in listOf("addon_domains", "sub_domains", "parked_domains")) {
+            val arr = d.optJSONArray(key) ?: continue
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { out.add(it) }
+        }
+        return out.distinct()
+    }
+    private fun emailsFromCache(): List<String> =
+        jsonItems(cache["email"]).map { mailboxAddress(it) }.filter { it.contains('@') }.distinct().sorted()
+    private fun extractValues(data: Any?, vararg keys: String): List<String> {
+        val items = when (data) {
+            is JSONArray -> jsonItems(data)
+            is JSONObject -> listOf("versions", "data", "files").firstNotNullOfOrNull { data.optJSONArray(it) }?.let { jsonItems(it) } ?: jsonItems(data)
+            else -> emptyList()
+        }
+        return items.mapNotNull { j -> keys.firstNotNullOfOrNull { k -> valueOf(j, k).takeIf { it.isNotBlank() } } }.distinct().sorted()
+    }
+    private fun choiceField(parent: LinearLayout, spec: ParamSpec, values: List<String>, initial: String = ""): () -> String {
+        parent.addView(text(spec.label + if (spec.required) " *" else "", 13, secondary))
+        val input = AutoCompleteTextView(this).apply {
+            setTextColor(fg); setHintTextColor(secondary); hint = "Vyberte nebo zadejte…"; isSaveEnabled = false
+            setText(initial); setPadding(dp(10), dp(10), dp(10), dp(10)); background = shape()
+            threshold = 0
+            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, values.toMutableList()))
+            setOnClickListener { if (adapter.count > 0) showDropDown() }
+            setOnFocusChangeListener { _, hasFocus -> if (hasFocus && adapter.count > 0) showDropDown() }
+        }
+        parent.addView(input, LinearLayout.LayoutParams(-1, -2))
+        parent.addView(text(spec.hint, 12, secondary))
+        return { input.text.toString().trim() }
+    }
+    private fun loadSuggestions(p: Profile, t: Tool, adapters: MutableMap<String, ArrayAdapter<String>>) {
+        val needDb = t.params.any { it.kind == ParamKind.DATABASE }
+        val needUser = t.params.any { it.name == "user" }
+        val needPhp = t.params.any { it.name == "version" }
+        if (!needDb && !needUser && !needPhp) return
+        worker.execute {
+            val fetched = mutableMapOf<String, List<String>>()
+            if (needDb) runCatching { Api(p).call("Mysql", "list_databases") }.onSuccess { fetched["database"] = extractValues(it, "db", "database", "name") }
+            if (needUser) runCatching { Api(p).call("Mysql", "list_users") }.onSuccess { fetched["user"] = extractValues(it, "user", "name") }
+            if (needPhp) runCatching { Api(p).call("LangPHP", "php_get_installed_versions") }.onSuccess { fetched["version"] = extractValues(it, "version", "name") }
+            runOnUiThread {
+                if (isDestroyed || active?.id != p.id) return@runOnUiThread
+                fetched.forEach { (key, values) -> suggestionCache[key] = values }
+                adapters.forEach { (name, adapter) ->
+                    val values = when (name) { "database", "name" -> fetched["database"]; "user" -> fetched["user"]; "version" -> fetched["version"]; else -> null } ?: return@forEach
+                    adapter.apply { clear(); addAll(values); notifyDataSetChanged() }
+                }
+                if (fetched.isNotEmpty()) toast("Nabídky načteny ze serveru.")
+            }
+        }
+    }
+    private fun console(t: Tool? = null) {
+        val p = active ?: return
+        if (t == null) { customConsole(p); return }
+        val l = linear().apply { setPadding(dp(16), dp(10), dp(16), dp(10)) }
+        l.addView(text("Nástroj • ${p.name}", 14, secondary))
+        l.addView(text("${t.module}/${t.function}" + if (t.legacy) " · API 2 (starší rozhraní)" else " · UAPI", 13, blue, true))
+        if (t.description.isNotBlank()) l.addView(text(t.description, 14, secondary))
+        l.addView(text(if (t.write) "Tato operace mění hosting – před spuštěním se zobrazí potvrzení." else "Pouze čtení – nic se nemění.", 13, secondary))
+        val getters = linkedMapOf<String, () -> String>()
+        val adapters = mutableMapOf<String, ArrayAdapter<String>>()
+        // Výchozí nabídky z dat, která už aplikace zná (přehled, schránky).
+        val known = mapOf(
+            "domain" to domainsFromCache(), "vhost" to domainsFromCache(), "vhost-0" to domainsFromCache(),
+            "zone" to domainsFromCache(), "email" to emailsFromCache(), "account" to emailsFromCache(),
+            "fwdemail" to emailsFromCache(), "address" to emailsFromCache(), "forwarder" to emailsFromCache()
+        )
+        for (spec in t.params) {
+            val initial = if (t.id == "StatsBar/get_stats" && spec.name == "display") Catalog.stats else ""
+            when {
+                spec.kind == ParamKind.SECRET -> {
+                    val e = field(l, spec.label + if (spec.required) " *" else "", "", true)
+                    l.addView(text(spec.hint, 12, secondary)); getters[spec.name] = { e.text.toString() }
+                }
+                spec.kind == ParamKind.NUMBER -> {
+                    val e = field(l, spec.label + if (spec.required) " *" else "", "")
+                    e.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+                    l.addView(text(spec.hint, 12, secondary)); getters[spec.name] = { e.text.toString().trim() }
+                }
+                spec.kind == ParamKind.CHOICE || spec.kind == ParamKind.DOMAIN || spec.kind == ParamKind.EMAIL || spec.kind == ParamKind.DATABASE -> {
+                    val values = when {
+                        spec.options.isNotEmpty() -> spec.options
+                        spec.name == "version" -> suggestionCache["version"] ?: emptyList()
+                        spec.name == "database" || spec.name == "name" && t.module == "Mysql" -> suggestionCache["database"] ?: emptyList()
+                        spec.name == "user" -> suggestionCache["user"] ?: emptyList()
+                        else -> known[spec.name] ?: emptyList()
+                    }
+                    val get = choiceField(l, spec, values, initial)
+                    // Adapter pro pozdější doplnění nabídek ze serveru.
+                    val view = l.getChildAt(l.childCount - 2) as? AutoCompleteTextView
+                    (view?.adapter as? ArrayAdapter<String>)?.let { adapters[spec.name] = it }
+                    getters[spec.name] = get
+                }
+                else -> {
+                    val e = field(l, spec.label + if (spec.required) " *" else "", "")
+                    l.addView(text(spec.hint, 12, secondary)); getters[spec.name] = { e.text.toString().trim() }
+                }
+            }
+        }
+        if (t.params.isEmpty()) l.addView(text("Tento nástroj nepotřebuje žádné parametry – stačí ho spustit.", 14, secondary))
+        addButton(l, "Načíst nabídky ze serveru") { loadSuggestions(p, t, adapters) }
+        l.addView(text("Přístupový token se nikde nezobrazuje. Citlivé údaje (hesla, tokeny) se posílají šifrovaně metodou POST.", 13, secondary))
+        val scroll = ScrollView(this); scroll.addView(l)
+        loadSuggestions(p, t, adapters)
+        AlertDialog.Builder(this).setTitle(t.title).setView(scroll).setNegativeButton("Zrušit", null).setPositiveButton(if (t.write) "Připravit změnu" else "Spustit") { _, _ ->
+            try {
+                val params = linkedMapOf<String, String>()
+                for (spec in t.params) {
+                    val v = getters[spec.name]?.invoke().orEmpty()
+                    if (spec.required && v.isBlank()) { toast("Vyplňte: ${spec.label}."); return@setPositiveButton }
+                    if (v.isNotEmpty()) params[spec.name] = v
+                }
+                val post = t.write || t.params.any { it.secret }
+                val summary = if (params.isEmpty()) "bez parametrů" else params.entries.joinToString("\n") { (k, v) ->
+                    val spec = t.params.find { it.name == k }
+                    "${spec?.label ?: k}: ${if (spec?.secret == true) "•••" else v}"
+                }
+                confirm("Server: ${p.url}\n${if (post) "POST" else "GET"} ${if (t.legacy) "API 2" else "UAPI"} ${t.module}/${t.function}\n\n$summary\n\n${if (t.write) "Operace může změnit hosting. " else ""}Pokračovat?") {
+                    task(label = "Volám ${t.module}/${t.function}…", work = { Api(p).call(t.module, t.function, params, post, t.legacy) }, done = { result ->
+                        if (post) { resetProfileAfterWrite(); vault.clearCache(p.id); preload() }
+                        resultDialog("${t.module}/${t.function}", result)
+                    })
+                }
+            } catch (e: Exception) { toast("Neplatné parametry: ${errorMessage(e)}") }
+        }.show()
+    }
+    private fun customConsole(p: Profile) {
+        val l = linear().apply { setPadding(dp(16), dp(10), dp(16), dp(10)) }
+        l.addView(text("Vlastní API požadavek (pokročilé) • ${p.name}", 14, secondary))
+        l.addView(text("Jen když nástroj v seznamu chybí. Modul a funkci zadejte přesně podle dokumentace cPanelu.", 13, secondary))
+        val m = field(l, "Modul", ""); val f = field(l, "Funkce", "")
+        val legacy = CheckBox(this).apply { text = "cPanel API 2 (legacy)"; setTextColor(fg) }; l.addView(legacy)
+        val extra = field(l, "Další parametry (JSON objekt)", "{}", false, true)
+        val write = CheckBox(this).apply { text = "POST (změna / citlivé parametry)"; setTextColor(fg); isChecked = true }; l.addView(write)
+        l.addView(text("Před každým voláním potvrďte skutečný endpoint. Některé funkce závisí na verzi, oprávněních a pluginech serveru. API konzole nezobrazuje přístupový token.", 13, secondary))
+        val scroll = ScrollView(this); scroll.addView(l)
+        AlertDialog.Builder(this).setTitle("Vlastní API požadavek").setView(scroll).setNegativeButton("Zrušit", null).setPositiveButton("Připravit") { _, _ ->
+            try {
+                val module = Endpoint.checkName(m.text.toString().trim()); val fn = Endpoint.checkName(f.text.toString().trim())
+                val obj = JSONObject(extra.text.toString()); val params = linkedMapOf<String, String>()
+                obj.keys().forEach { k -> val v = obj.get(k); params[k] = if (v is JSONObject || v is JSONArray) v.toString() else v.toString() }
+                require(params.keys.none { it.startsWith("cpanel_jsonapi_") }) { "Rezervovaný parametr." }
+                val post = write.isChecked || params.keys.any { Regex("(?i)pass|secret|token|content|key").containsMatchIn(it) }
+                confirm("Server: ${p.url}\n${if (post) "POST" else "GET"} ${if (legacy.isChecked) "API 2" else "UAPI"} $module/$fn\nOperace může změnit hosting. Pokračovat?") {
+                    task(label = "Volám $module/$fn…", work = { Api(p).call(module, fn, params, post, legacy.isChecked) }, done = { result -> if (post) { resetProfileAfterWrite(); vault.clearCache(p.id); preload() }; resultDialog("$module/$fn", result) })
+                }
+            } catch (e: Exception) { toast("Neplatné parametry: ${errorMessage(e)}") }
+        }.show()
     }
     private fun resultDialog(title:String,value:Any?){val l=linear().apply{setPadding(dp(14),dp(10),dp(14),dp(10))};renderData(l,value);val scroll=ScrollView(this);scroll.addView(l);AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("Zavřít",null).show()}
-    private fun importSchema(uri:Uri){task(label="Načítám OpenAPI…",work={val raw=contentResolver.openInputStream(uri)?.use{Api.bounded(it,20*1024*1024)}?:error("Soubor nelze otevřít.");val root=JSONObject(String(raw,Charsets.UTF_8));val paths=root.getJSONObject("paths");val list=mutableListOf<Tool>();paths.keys().forEach{path->val parts=path.trim('/').split('/');if(parts.size==2&&parts.all{it.matches(Regex("[A-Za-z][A-Za-z0-9_]*"))}){val item=paths.getJSONObject(path);val op=item.optJSONObject("get")?:item.optJSONObject("post");if(op!=null){val fields=mutableListOf<String>();val params=op.optJSONArray("parameters")?:JSONArray();for(i in 0 until params.length()){val prm=params.optJSONObject(i)?:continue;if(prm.optString("in")=="query")fields.add(prm.optString("name"))};list.add(Tool("OpenAPI · ${parts[0]}",op.optString("summary",parts[1]),parts[0],parts[1],fields.joinToString(","),true))}}};require(list.isNotEmpty()){"JSON neobsahuje podporované UAPI endpointy."};list},done={imported=it;toast("Importováno ${it.size} endpointů pro tuto relaci.");draw()})}
+    private fun importSchema(uri:Uri){task(label="Načítám OpenAPI…",work={val raw=contentResolver.openInputStream(uri)?.use{Api.bounded(it,20*1024*1024)}?:error("Soubor nelze otevřít.");val root=JSONObject(String(raw,Charsets.UTF_8));val paths=root.getJSONObject("paths");val list=mutableListOf<Tool>();paths.keys().forEach{path->val parts=path.trim('/').split('/');if(parts.size==2&&parts.all{it.matches(Regex("[A-Za-z][A-Za-z0-9_]*"))}){val item=paths.getJSONObject(path);val op=item.optJSONObject("get")?:item.optJSONObject("post");if(op!=null){val fields=mutableListOf<String>();val params=op.optJSONArray("parameters")?:JSONArray();for(i in 0 until params.length()){val prm=params.optJSONObject(i)?:continue;if(prm.optString("in")=="query")fields.add(prm.optString("name"))};list.add(Tool(group = "OpenAPI · ${parts[0]}", title = op.optString("summary", parts[1]), module = parts[0], function = parts[1], description = "Importováno z OpenAPI schématu během této relace.", params = fields.map { ParamSpec(it, it, "Parametr z OpenAPI schématu.") }, write = true))}}};require(list.isNotEmpty()){"JSON neobsahuje podporované UAPI endpointy."};list},done={imported=it;toast("Importováno ${it.size} endpointů pro tuto relaci.");draw()})}
     private fun profilesDialog(){val names=profiles.map{it.name+" · "+it.user}+"+ Přidat server";AlertDialog.Builder(this).setTitle("Serverové profily").setItems(names.toTypedArray()){_,i->if(i==profiles.size)profileEditor(null)else{val p=profiles[i];try{vault.save(profiles,p.id);active=p;resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}}.setNegativeButton("Zrušit",null).show()}
     private fun profileEditor(p:Profile?){val l=linear().apply{setPadding(dp(16),dp(10),dp(16),dp(10))};val scroll=ScrollView(this);scroll.addView(l);val dialog=AlertDialog.Builder(this).setView(scroll).setNegativeButton("Zrušit",null).create();onboarding(l,p){dialog.dismiss()};dialog.show()}
     private fun showExtra(next:Int){if(page !in 4..6)previousPage=page;page=next;draw()}
