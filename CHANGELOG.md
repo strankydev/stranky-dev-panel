@@ -1,5 +1,13 @@
 # CHANGELOG – STRÁNKY.DEV PANEL
 
+## [1.0.6.0] – R10 – 2026-12-10 (kandidát)
+
+- API konzole nahrazena klasickým GUI: každý nástroj se otevře jako formulář s českým popisem, co dělá, a s popsanými parametry (název, k čemu slouží, příklad, povinný/nepovinný). Ruční psaní modulu, funkce a JSON objektu zůstává jen v pokročilém „Vlastním API požadavku“.
+- Automatické načítání nabídek: domény a schránky se nabízejí z již načtených dat, databáze, uživatelé a PHP verze se při otevření nástroje načtou ze serveru. Pole jsou rozbalovací (vybrat nebo napsat vlastní hodnotu).
+- Oprava diagnostiky 13/15: Cron nemá UAPI ekvivalent – `Cron/list_cron` cPanel odmítá, volá se proto přes API 2 jako `Cron/listcron` (včetně přidání a smazání úlohy). `LangPHP/php_get_vhost_versions` je funkce pro resellery a běžný účet ji může odmítnout – diagnostika nově ověřuje `php_get_installed_versions`, nástroj pro PHP verze domény má nepovinný parametr vhost.
+- Změna PHP verze opravena na parametry podle dokumentace (`version`, `vhost-0`).
+- Android build a živý test zatím neprovedeny.
+
 ## [1.0.5.0] – R9 – 2026-12-10 (kandidát)
 
 - Kontrola nové verze při spuštění: aplikace se podívá na GitHub Releases a když je novější verze, ukáže upozornění s odkazem ke stažení. Ruční kontrola je v Nastavení a v O aplikaci.
