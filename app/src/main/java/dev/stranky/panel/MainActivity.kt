@@ -10,16 +10,16 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.PictureDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.view.WindowManager
 import android.widget.*
 import android.text.Editable
 import android.text.TextWatcher
@@ -38,6 +38,7 @@ class MainActivity: FragmentActivity() {
     private var active:Profile?=null
     private var generation=0
     private var page=0
+    private var previousPage=0
     private var dir=""
     private var home=""
     private var hidden=false
@@ -45,7 +46,7 @@ class MainActivity: FragmentActivity() {
     private lateinit var body:LinearLayout
     private lateinit var status:TextView
     private var dark=true
-    private var logo:android.graphics.Picture?=null
+    private var logo:Bitmap?=null
     private var logoView:ImageView?=null
     private var brandView:TextView?=null
     private val cache=mutableMapOf<String,Any?>()
@@ -73,7 +74,7 @@ class MainActivity: FragmentActivity() {
     private val blue get()=Color.parseColor(if(dark)"#60A5FA" else "#2563EB")
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE,WindowManager.LayoutParams.FLAG_SECURE)
+        // Screenshots and screen recording are allowed by user request.
         dark=when(settings.getString("theme","dark")){"light"->false;"system"->(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;else->true}
         biometricPrompt=BiometricPrompt(this,ContextCompat.getMainExecutor(this),object:BiometricPrompt.AuthenticationCallback(){
             override fun onAuthenticationSucceeded(result:BiometricPrompt.AuthenticationResult){
@@ -135,6 +136,35 @@ class MainActivity: FragmentActivity() {
     private fun text(s:String,size:Int=15,color:Int=fg,bold:Boolean=false)=TextView(this).apply { text=s;textSize=size.toFloat();setTextColor(color);if(bold)setTypeface(null,Typeface.BOLD);setPadding(0,dp(5),0,dp(5)) }
     private fun button(s:String,on:()->Unit)=Button(this).apply { text=s;isAllCaps=false;setTextColor(blue);background=shape();setPadding(dp(10),dp(6),dp(10),dp(6));minHeight=dp(44);setOnClickListener{on()} }
     private fun addButton(parent:LinearLayout,s:String,on:()->Unit){parent.addView(button(s,on),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})}
+    private fun iconView(id:Int,tint:Int=blue)=ImageView(this).apply{setImageResource(id);setColorFilter(tint);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+    private fun decorate(b:Button,id:Int){val d=ContextCompat.getDrawable(this,id)?.mutate()?:return;d.setTint(blue);d.setBounds(0,0,dp(20),dp(20));b.setCompoundDrawablesRelative(d,null,null,null);b.compoundDrawablePadding=dp(8)}
+    private fun iconButton(id:Int,label:String,on:()->Unit)=ImageButton(this).apply{setImageResource(id);setColorFilter(blue);background=shape();setPadding(dp(12),dp(12),dp(12),dp(12));contentDescription=label;setOnClickListener{on()}}
+    private fun iconHeading(parent:LinearLayout,label:String,id:Int,size:Int=18){val r=row(parent);r.addView(iconView(id),LinearLayout.LayoutParams(dp(24),dp(24)).apply{marginEnd=dp(10)});r.addView(text(label,size,fg,true),LinearLayout.LayoutParams(0,-2,1f))}
+    private fun toolIcon(t:Tool):Int=when(t.module){
+        "Email","EmailAuth"->R.drawable.ic_mail;"Fileman"->R.drawable.ic_folder;"Quota"->R.drawable.ic_disk;"Backup"->R.drawable.ic_archive;"Ftp","VersionControl","VersionControlDeployment"->R.drawable.ic_code
+        "Mysql","Postgresql"->R.drawable.ic_database;"DomainInfo","Mime","DNS","DynamicDNS"->R.drawable.ic_globe;"SSL","Tokens","DenyIp","ModSecurity"->R.drawable.ic_shield
+        "ResourceUsage","StatsBar","LogManager"->R.drawable.ic_activity;"Cron"->R.drawable.ic_clock;"LangPHP","Branding"->R.drawable.ic_code;"Variables","Features"->R.drawable.ic_server;else->R.drawable.ic_grid
+    }
+    private fun linkButton(parent:LinearLayout,label:String,id:Int,uri:String){parent.addView(button(label){openLink(uri)}.apply{decorate(this,id)},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})}
+    private fun openLink(uri:String){try{startActivity(Intent(if(uri.startsWith("mailto:"))Intent.ACTION_SENDTO else Intent.ACTION_VIEW,Uri.parse(uri)))}catch(_:android.content.ActivityNotFoundException){toast("Pro tento odkaz není dostupná aplikace.")}}
+    private fun showAbout(){if(page!=4)previousPage=page;page=4;draw()}
+    private fun leaveAbout(){page=previousPage;draw()}
+    @Suppress("DEPRECATION") override fun onBackPressed(){if(unlocked&&page==4)leaveAbout() else super.onBackPressed()}
+    private fun about(){
+        addButton(body,"← Zpět"){leaveAbout()};title(body,"O aplikaci")
+        val intro=card(body);iconHeading(intro,"STRÁNKY.DEV PANEL",R.drawable.ic_info,20)
+        val version=try{packageManager.getPackageInfo(packageName,0).versionName?:"0.0.1.0b-r4"}catch(_:Exception){"0.0.1.0b-r4"}
+        intro.addView(text("Verze $version • Beta",14,blue,true));intro.addView(text("Nativní Android aplikace pro vzdálenou správu hostingových účtů cPanel pomocí UAPI a API 2.",14,secondary))
+        val authors=card(body);iconHeading(authors,"Autoři a vývoj",R.drawable.ic_user);authors.addView(text("Michal Holcr",17,fg,true));authors.addView(text("Vývojář / vlastník • STRÁNKY.DEV",14,secondary));authors.addView(text("Vývoj s asistencí ChatGPT (OpenAI).",13,secondary));linkButton(authors,"Web STRÁNKY.DEV",R.drawable.ic_globe,"https://stranky.dev/")
+        val support=card(body);iconHeading(support,"Podpora",R.drawable.ic_mail);support.addView(text("developers@stranky.dev",14,fg));linkButton(support,"Kontaktovat podporu",R.drawable.ic_mail,"mailto:developers@stranky.dev");linkButton(support,"Web a služby",R.drawable.ic_globe,"https://stranky.dev/")
+        val libraries=card(body);iconHeading(libraries,"Použité knihovny",R.drawable.ic_code)
+        linkButton(libraries,"Kotlin 2.0.21",R.drawable.ic_code,"https://kotlinlang.org/")
+        linkButton(libraries,"AndroidX AppCompat 1.7.0",R.drawable.ic_grid,"https://developer.android.com/jetpack/androidx/releases/appcompat")
+        linkButton(libraries,"AndroidX Biometric 1.1.0",R.drawable.ic_shield,"https://developer.android.com/jetpack/androidx/releases/biometric")
+        linkButton(libraries,"AndroidSVG 1.4",R.drawable.ic_code,"https://github.com/BigBadaboom/androidsvg")
+        libraries.addView(text("JUnit 4.13.2 – pouze automatické testy, není součástí APK.",13,secondary));linkButton(libraries,"AndroidX – licence a zdrojové kódy",R.drawable.ic_info,"https://github.com/androidx/androidx")
+        val privacy=card(body);iconHeading(privacy,"Soukromí a bezpečnost",R.drawable.ic_shield);privacy.addView(text("Snímky obrazovky jsou povolené. Nesdílejte snímky obsahující přístupové údaje nebo soukromá data hostingu. Zámek aplikace a šifrované ukládání zůstávají dostupné.",14,secondary))
+    }
     private fun row(parent:LinearLayout):LinearLayout=linear(false).apply { gravity=Gravity.CENTER_VERTICAL;parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)}) }
     private fun card(parent:LinearLayout):LinearLayout=linear().apply { background=shape();setPadding(dp(14),dp(12),dp(14),dp(12));parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)}) }
     private fun title(parent:LinearLayout,s:String){parent.addView(text(s,23,fg,true))}
@@ -149,37 +179,59 @@ class MainActivity: FragmentActivity() {
         // Handle edge-to-edge on newer Android targets without covering system bars.
         root.setOnApplyWindowInsetsListener { v,insets -> v.setPadding(dp(14),dp(10)+insets.systemWindowInsetTop,dp(14),dp(8)+insets.systemWindowInsetBottom);insets.consumeSystemWindowInsets() }
         setContentView(root)
-        val header=row(root)
-        logoView=ImageView(this).apply{setImageResource(R.drawable.launcher);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Logo STRÁNKY.DEV";adjustViewBounds=true}
-        header.addView(logoView,LinearLayout.LayoutParams(dp(58),dp(68)))
-        brandView=text("STRÁNKY.DEV\nPANEL",19,fg,true).apply{setPadding(dp(8),0,0,0)}
-        header.addView(brandView,LinearLayout.LayoutParams(0,-2,1f))
+        // A dedicated full-width brand row keeps the wordmark independent of controls.
+        val header=row(root).apply{gravity=Gravity.CENTER;minimumHeight=dp(106)}
+        logoView=ImageView(this).apply{setImageResource(R.drawable.launcher);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Logo STRÁNKY.DEV"}
+        header.addView(logoView,LinearLayout.LayoutParams(dp(80),dp(80)))
+        brandView=text("STRÁNKY.DEV\nPANEL",24,fg,true).apply{setPadding(dp(10),0,0,0)}
+        header.addView(brandView,LinearLayout.LayoutParams(-2,-2))
         logo?.let{showHeaderLogo(it)}
         if(active!=null){
-            header.addView(button("↻"){ draw();preload() }.apply{contentDescription="Obnovit přehled"},LinearLayout.LayoutParams(dp(48),dp(48)))
-            header.addView(button("⚙"){ settingsDialog() }.apply{contentDescription="Nastavení"},LinearLayout.LayoutParams(dp(48),dp(48)))
-            addButton(root,"${active!!.name}  ▾"){profilesDialog()}
+            val controls=row(root)
+            controls.addView(button(active!!.name+"  ▾"){profilesDialog()}.apply{decorate(this,R.drawable.ic_server)},LinearLayout.LayoutParams(0,dp(48),1f))
+            controls.addView(iconButton(R.drawable.ic_refresh,"Obnovit přehled"){draw();preload()},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(5)})
+            controls.addView(iconButton(R.drawable.ic_settings,"Nastavení"){settingsDialog()},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(5)})
         }
-        status=text(if(active==null)"0.0.1.0b R3  •  Připojení k hostingu" else "",12,secondary)
-        // Keep the dashboard free of duplicate technical connection information.
+        status=text(if(active==null)"0.0.1.0b R4  •  Připojení k hostingu" else "",12,secondary)
         root.addView(status)
         val scroll=ScrollView(this).apply{isFillViewport=true};body=linear();scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        if(active==null){ if(vaultHealthy) onboarding(body) else body.addView(text("Úložiště nelze otevřít. Kvůli ochraně původních profilů je ukládání zablokováno.",15,fg));return }
+        if(page==4){about();return}
+        if(active==null){ if(vaultHealthy) onboarding(body) else body.addView(text("Úložiště nelze otevřít. Kvůli ochraně původních profilů je ukládání zablokováno.",15,fg));addButton(body,"O aplikaci"){showAbout()};return }
         when(page){0->dashboard();1->emails();2->files();else->tools()}
-        val nav=row(root);listOf("Přehled","E-maily","Soubory","Nástroje").forEachIndexed{i,s->val b=button(s){page=i;draw()};b.textSize=12f;if(i==page)b.setTextColor(fg);nav.addView(b,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(3)})}
+        val nav=row(root);listOf("Přehled" to R.drawable.ic_dashboard,"E-maily" to R.drawable.ic_mail,"Soubory" to R.drawable.ic_folder,"Nástroje" to R.drawable.ic_grid).forEachIndexed{i,(label,icon)->
+            val item=linear().apply{gravity=Gravity.CENTER;background=shape(if(i==page)surface else bg);minimumHeight=dp(58);isClickable=true;isFocusable=true;contentDescription=label;isSelected=i==page;setOnClickListener{page=i;draw()}}
+            val tint=if(i==page)blue else secondary
+            item.addView(iconView(icon,tint),LinearLayout.LayoutParams(dp(23),dp(23)))
+            item.addView(text(label,11,tint,i==page).apply{gravity=Gravity.CENTER;setPadding(0,dp(3),0,0)})
+            nav.addView(item,LinearLayout.LayoutParams(0,dp(60),1f).apply{marginEnd=dp(3)})
+        }
     }
-    private fun showHeaderLogo(picture:android.graphics.Picture){
+    private fun showHeaderLogo(bitmap:Bitmap){
         brandView?.visibility=View.GONE
         logoView?.apply{
-            layoutParams=LinearLayout.LayoutParams(0,dp(68),1f)
-            setLayerType(View.LAYER_TYPE_SOFTWARE,null)
-            setImageDrawable(PictureDrawable(picture));setColorFilter(fg)
+            layoutParams=LinearLayout.LayoutParams(-1,dp(104))
+            setImageBitmap(bitmap);setColorFilter(fg)
         }
+    }
+    // Trim transparent SVG padding before scaling to the dedicated header.
+    private fun trimLogo(picture:android.graphics.Picture):Bitmap {
+        require(picture.width>0&&picture.height>0)
+        val scale=1200f/maxOf(picture.width,picture.height)
+        val w=maxOf(1,(picture.width*scale).toInt());val h=maxOf(1,(picture.height*scale).toInt())
+        val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+        Canvas(bitmap).apply{this.scale(w.toFloat()/picture.width,h.toFloat()/picture.height);drawPicture(picture)}
+        val pixels=IntArray(w*h);bitmap.getPixels(pixels,0,w,0,0,w,h)
+        var left=w;var top=h;var right=-1;var bottom=-1
+        for(y in 0 until h)for(x in 0 until w)if((pixels[y*w+x] ushr 24)>12){left=minOf(left,x);top=minOf(top,y);right=maxOf(right,x);bottom=maxOf(bottom,y)}
+        if(right<left||bottom<top)return bitmap
+        val cropped=Bitmap.createBitmap(bitmap,left,top,right-left+1,bottom-top+1)
+        if(cropped!==bitmap)bitmap.recycle()
+        return cropped
     }
     private fun loadLogo(){worker.execute{
         try { val c=URL("https://stranky.dev/wp-content/uploads/2026/11/default-monochrome.svg").openConnection() as HttpsURLConnection;c.connectTimeout=10000;c.readTimeout=10000;c.instanceFollowRedirects=false
             val bytes=try { check(c.responseCode==200);c.inputStream.use{Api.bounded(it,512*1024)} }finally{c.disconnect()}
-            val picture=SVG.getFromInputStream(bytes.inputStream()).renderToPicture();runOnUiThread{if(!isFinishing&&!isDestroyed){logo=picture;showHeaderLogo(picture)}}
+            val bitmap=trimLogo(SVG.getFromInputStream(bytes.inputStream()).renderToPicture());runOnUiThread{if(!isFinishing&&!isDestroyed){logo=bitmap;showHeaderLogo(bitmap)}}
         }catch(_:Exception){/* keep supplied icon and wordmark */}
     }}
     private fun errorMessage(e:Throwable):String=when(e){is javax.net.ssl.SSLException->"Chyba TLS certifikátu. Ověřte hostname a certifikát serveru.";is java.net.SocketTimeoutException->"Server neodpověděl v časovém limitu.";is java.net.UnknownHostException->"Adresa serveru nebyla nalezena.";is java.net.ConnectException->"Server není dostupný na zadaném portu.";is IllegalArgumentException,is IllegalStateException->e.message?:"Operace selhala.";else->"Operace se nezdařila (${e.javaClass.simpleName})."}
@@ -281,10 +333,10 @@ class MainActivity: FragmentActivity() {
             body.addView(text("Některé údaje se nepodařilo aktualizovat.",13,secondary))
             addButton(body,"Podrobnosti synchronizace"){details("Synchronizace"){l->syncErrors.forEach{(key,error)->l.addView(text("${sectionLabels[key]?:key}: $error",14,fg))}}}
         }
-        val info=card(body);info.addView(text("Hostingový účet",18,fg,true));infoLine(info,"Uživatel",active?.user.orEmpty());infoLine(info,"Hlavní doména",mainDomain().ifBlank{"Není k dispozici"});addButton(info,"Podrobnosti"){accountDetails()}
-        val usage=card(body);usage.addView(text("Využití hostingu",18,fg,true));metric(usage,"Disk",stat("diskusage"));metric(usage,"E-maily",stat("emailaccounts"),false);metric(usage,"Databáze",stat("sqldatabases"),false);addButton(usage,"Podrobnosti"){usageDetails()}
+        val info=card(body);iconHeading(info,"Hostingový účet",R.drawable.ic_user);infoLine(info,"Uživatel",active?.user.orEmpty());infoLine(info,"Hlavní doména",mainDomain().ifBlank{"Není k dispozici"});addButton(info,"Podrobnosti"){accountDetails()}
+        val usage=card(body);iconHeading(usage,"Využití hostingu",R.drawable.ic_activity);metric(usage,"Disk",stat("diskusage"));metric(usage,"E-maily",stat("emailaccounts"),false);metric(usage,"Databáze",stat("sqldatabases"),false);addButton(usage,"Podrobnosti"){usageDetails()}
         body.addView(text("Oblíbené nástroje",16,secondary,true))
-        val selected=(Catalog.tools+imported).filter{it.id in favorites()}.distinctBy{it.id};selected.chunked(2).forEach{pair->val r=row(body);pair.forEach{t->val c=linear().apply{background=shape();setPadding(dp(12),dp(12),dp(12),dp(12))};r.addView(c,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)});c.addView(text(t.title,15,fg,true));c.setOnClickListener{openTool(t)};c.setOnLongClickListener{toggle(t);true}}}
+        val selected=(Catalog.tools+imported).filter{it.id in favorites()}.distinctBy{it.id};selected.chunked(2).forEach{pair->val r=row(body);pair.forEach{t->val c=linear().apply{background=shape();setPadding(dp(12),dp(12),dp(12),dp(12))};r.addView(c,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)});c.addView(iconView(toolIcon(t)),LinearLayout.LayoutParams(dp(28),dp(28)));c.addView(text(t.title,15,fg,true));c.minimumHeight=dp(90);c.isFocusable=true;c.contentDescription=t.title;c.setOnClickListener{openTool(t)};c.setOnLongClickListener{toggle(t);true}}}
     }
     private fun jsonItems(data:Any?,key:String=""):List<JSONObject>{val a=when(data){is JSONArray->data;is JSONObject->data.optJSONArray(key)?:data.optJSONArray("files")?:JSONArray().put(data);else->JSONArray()};return (0 until a.length()).mapNotNull{a.optJSONObject(it)}}
     private fun renderData(parent:LinearLayout,value:Any?,stats:Boolean=false){
@@ -293,7 +345,7 @@ class MainActivity: FragmentActivity() {
     }
     private fun watch(e:EditText,run:(String)->Unit){e.addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){run(s.toString())};override fun afterTextChanged(s:Editable?){} })}
     private fun emails(){val p=active?:return;title(body,"E-mailové účty");val search=field(body,"Vyhledat schránku");val r=row(body);r.addView(button("+ Nový e-mail"){emailForm(null,"add_pop")},LinearLayout.LayoutParams(0,-2,1f));r.addView(button("Obnovit"){draw()},LinearLayout.LayoutParams(0,-2,1f));val list=linear();body.addView(list)
-        fun show(query:String){list.removeAllViews();val items=jsonItems(cache["email"]);val filtered=items.filter{it.optString("email",it.optString("login")).contains(query,true)};if(filtered.isEmpty())list.addView(text("Žádné odpovídající schránky.",14,secondary));filtered.forEach{j->val addr=j.optString("email",j.optString("login"));val c=card(list);c.addView(text(addr,17,fg,true));c.addView(text("Využití: ${j.optString("diskused","—")} / ${j.optString("diskquota","—")}",13,secondary));val pct=j.optString("diskusedpercent").removeSuffix("%").toDoubleOrNull();if(pct!=null)c.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=pct.toInt().coerceIn(0,100)});c.setOnClickListener{emailActions(addr)}}}
+        fun show(query:String){list.removeAllViews();val items=jsonItems(cache["email"]);val filtered=items.filter{it.optString("email",it.optString("login")).contains(query,true)};if(filtered.isEmpty())list.addView(text("Žádné odpovídající schránky.",14,secondary));filtered.forEach{j->val addr=j.optString("email",j.optString("login"));val c=card(list);iconHeading(c,addr,R.drawable.ic_mail,16);c.addView(text("Využití: ${j.optString("diskused","—")} / ${j.optString("diskquota","—")}",13,secondary));val pct=j.optString("diskusedpercent").removeSuffix("%").toDoubleOrNull();if(pct!=null)c.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=pct.toInt().coerceIn(0,100)});c.setOnClickListener{emailActions(addr)}}}
         watch(search){show(it)};if(cache.containsKey("email"))show("")
         task(work={Api(p).call("Email","list_pops_with_disk")},done={cache["email"]=it;persistCache();show(search.text.toString())},failed={list.addView(text(it,14,secondary))})
     }
@@ -315,7 +367,7 @@ class MainActivity: FragmentActivity() {
     private fun resetProfileAfterWrite(){syncEpoch++;cache.clear();cacheTime=0;syncPending=0;syncErrors.clear()}
     private fun files(){val p=active?:return;title(body,"Správce souborů");val path=field(body,"Cesta (prázdná = domovský adresář)",dir);val nav=row(body);nav.addView(button("Otevřít"){dir=path.text.toString();draw()},LinearLayout.LayoutParams(0,-2,1f));nav.addView(button("↑ O úroveň výš"){val d=dir.trimEnd('/');dir=if(d.isBlank()||d==home)home else d.substringBeforeLast('/',"");draw()},LinearLayout.LayoutParams(0,-2,1f));val options=row(body);options.addView(button("+ Složka"){simpleInput("Nová složka","Název"){name->if(validFileName(name))confirm("Vytvořit složku $name?"){mutate(p,"Fileman","mkdir",mapOf("path" to dir.ifBlank{"."},"name" to name,"permissions" to "0755"),true)}}},LinearLayout.LayoutParams(0,-2,1f));options.addView(button("Nahrát soubor"){pendingUpload=p to dir.ifBlank{"."};startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},101)},LinearLayout.LayoutParams(0,-2,1f));addButton(body,"+ Nový soubor"){simpleInput("Nový soubor","Název"){name->if(validFileName(name))confirm("Vytvořit soubor $name?"){mutate(p,"Fileman","mkfile",mapOf("path" to dir.ifBlank{"."},"name" to name,"permissions" to "0644"),true)}}};addButton(body,if(hidden)"Skrýt skryté soubory" else "Zobrazit skryté soubory"){hidden=!hidden;draw()};val list=linear();body.addView(list)
         val params=mutableMapOf("show_hidden" to if(hidden)"1" else "0","include_mime" to "1","include_permissions" to "1");if(dir.isNotBlank())params["dir"]=dir
-        task(work={Api(p).call("Fileman","list_files",params)},done={data->val items=jsonItems(data,"files");if(items.isEmpty())list.addView(text("Prázdný adresář.",14,secondary));items.sortedWith(compareBy<JSONObject>{if(isDirectory(it))0 else 1}.thenBy{it.optString("file",it.optString("name"))}).forEach{j->val name=j.optString("file",j.optString("name",j.optString("fullpath").substringAfterLast('/')));if(name.isBlank()||name=="."||name=="..")return@forEach;val full=j.optString("fullpath",if(dir.isBlank())name else "${dir.trimEnd('/')}/$name");val folder=isDirectory(j);val c=card(list);c.addView(text((if(folder)"▸  " else "·  ")+name,16,fg,true));c.addView(text("${j.optString("size","")}  ${j.optString("permissions","")}",12,secondary));c.setOnClickListener{if(folder){dir=full;draw()}else fileActions(p,full,name,j)};c.setOnLongClickListener{fileActions(p,full,name,j);true}}},failed={list.addView(text(it,14,secondary))})
+        task(work={Api(p).call("Fileman","list_files",params)},done={data->val items=jsonItems(data,"files");if(items.isEmpty())list.addView(text("Prázdný adresář.",14,secondary));items.sortedWith(compareBy<JSONObject>{if(isDirectory(it))0 else 1}.thenBy{it.optString("file",it.optString("name"))}).forEach{j->val name=j.optString("file",j.optString("name",j.optString("fullpath").substringAfterLast('/')));if(name.isBlank()||name=="."||name=="..")return@forEach;val full=j.optString("fullpath",if(dir.isBlank())name else "${dir.trimEnd('/')}/$name");val folder=isDirectory(j);val c=card(list);iconHeading(c,name,if(folder)R.drawable.ic_folder else R.drawable.ic_file,16);c.addView(text("${j.optString("size","")}  ${j.optString("permissions","")}",12,secondary));c.setOnClickListener{if(folder){dir=full;draw()}else fileActions(p,full,name,j)};c.setOnLongClickListener{fileActions(p,full,name,j);true}}},failed={list.addView(text(it,14,secondary))})
     }
     private fun isDirectory(j:JSONObject)=j.optString("type").lowercase() in listOf("dir","directory","folder") || j.optString("mimetype")=="httpd/unix-directory"
     private fun validFileName(s:String):Boolean{val ok=s.isNotBlank()&&s!="."&&s!=".."&&s.none{it=='/'||it=='\\'||it=='\n'||it=='\r'||it=='|' };if(!ok)toast("Neplatný název.");return ok}
@@ -338,8 +390,8 @@ class MainActivity: FragmentActivity() {
         }}.show()
     }
     private fun readText(p:Profile,full:String,name:String,download:Boolean){val parent=full.substringBeforeLast('/',dir.ifBlank{"."});task(work={val result=Api(p).call("Fileman","get_file_content",mapOf("dir" to parent,"file" to name,"to_charset" to "utf-8"));val j=result as? JSONObject ?: error("Soubor nelze otevřít jako text.");if(!j.has("content")||j.isNull("content"))error("Server neposkytl textový obsah.");j.getString("content")},done={content->if(download){pendingText=p to content;startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,name)},102)}else{val l=linear();val edit=field(l,"$parent/$name",content,false,true);edit.typeface=Typeface.MONOSPACE;edit.minLines=12;val scroll=ScrollView(this);scroll.addView(l);AlertDialog.Builder(this).setTitle("Textový editor").setView(scroll).setNegativeButton("Zrušit",null).setPositiveButton("Uložit"){_,_->confirm("Přepsat $full? Doporučujeme předem zálohovat."){mutate(p,"Fileman","save_file_content",mapOf("dir" to parent,"file" to name,"content" to edit.text.toString(),"from_charset" to "utf-8","to_charset" to "utf-8"))}}.show()}})}
-    private fun tools(){title(body,"Všechny nástroje");val search=field(body,"Vyhledat nástroj nebo API");val buttons=row(body);buttons.addView(button("API konzole"){console()},LinearLayout.LayoutParams(0,-2,1f));buttons.addView(button("Import OpenAPI"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},103)},LinearLayout.LayoutParams(0,-2,1f));addButton(body,"Diagnostika API (pouze čtení)"){diagnostics()};addButton(body,"Oficiální cPanel API dokumentace"){startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://api.docs.cpanel.net/")))};val list=linear();body.addView(list)
-        fun show(q:String){list.removeAllViews();(Catalog.tools+imported).distinctBy{it.id}.filter{(it.title+" "+it.id+" "+it.group).contains(q,true)}.groupBy{it.group}.forEach{(group,items)->list.addView(text(group,19,secondary,true));items.forEach{t->val c=card(list);val r=row(c);val label=linear();r.addView(label,LinearLayout.LayoutParams(0,-2,1f));label.addView(text(t.title,16,fg,true));label.addView(text(t.id+(if(t.legacy)" · API 2" else " · UAPI"),11,secondary));label.setOnClickListener{openTool(t)};r.addView(button(if(t.id in favorites())"★" else "☆"){toggle(t)})}}}
+    private fun tools(){title(body,"Všechny nástroje");val search=field(body,"Vyhledat nástroj nebo API");val buttons=row(body);buttons.addView(button("API konzole"){console()},LinearLayout.LayoutParams(0,-2,1f));buttons.addView(button("Import OpenAPI"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},103)},LinearLayout.LayoutParams(0,-2,1f));addButton(body,"Diagnostika API (pouze čtení)"){diagnostics()};linkButton(body,"Oficiální cPanel API dokumentace",R.drawable.ic_globe,"https://api.docs.cpanel.net/");addButton(body,"O aplikaci"){showAbout()};val list=linear();body.addView(list)
+        fun show(q:String){list.removeAllViews();(Catalog.tools+imported).distinctBy{it.id}.filter{(it.title+" "+it.id+" "+it.group).contains(q,true)}.groupBy{it.group}.forEach{(group,items)->list.addView(text(group,19,secondary,true));items.forEach{t->val c=card(list);val r=row(c);r.addView(iconView(toolIcon(t)),LinearLayout.LayoutParams(dp(26),dp(26)).apply{marginEnd=dp(10)});val label=linear();r.addView(label,LinearLayout.LayoutParams(0,-2,1f));label.addView(text(t.title,16,fg,true));label.addView(text(t.id+(if(t.legacy)" · API 2" else " · UAPI"),11,secondary));label.setOnClickListener{openTool(t)};c.setOnClickListener{openTool(t)};c.isFocusable=true;r.addView(button(if(t.id in favorites())"★" else "☆"){toggle(t)})}}}
         watch(search){show(it)};show("")
     }
     private fun diagnostics(){val p=active?:return
@@ -361,6 +413,6 @@ class MainActivity: FragmentActivity() {
     private fun importSchema(uri:Uri){task(label="Načítám OpenAPI…",work={val raw=contentResolver.openInputStream(uri)?.use{Api.bounded(it,20*1024*1024)}?:error("Soubor nelze otevřít.");val root=JSONObject(String(raw,Charsets.UTF_8));val paths=root.getJSONObject("paths");val list=mutableListOf<Tool>();paths.keys().forEach{path->val parts=path.trim('/').split('/');if(parts.size==2&&parts.all{it.matches(Regex("[A-Za-z][A-Za-z0-9_]*"))}){val item=paths.getJSONObject(path);val op=item.optJSONObject("get")?:item.optJSONObject("post");if(op!=null){val fields=mutableListOf<String>();val params=op.optJSONArray("parameters")?:JSONArray();for(i in 0 until params.length()){val prm=params.optJSONObject(i)?:continue;if(prm.optString("in")=="query")fields.add(prm.optString("name"))};list.add(Tool("OpenAPI · ${parts[0]}",op.optString("summary",parts[1]),parts[0],parts[1],fields.joinToString(","),true))}}};require(list.isNotEmpty()){"JSON neobsahuje podporované UAPI endpointy."};list},done={imported=it;toast("Importováno ${it.size} endpointů pro tuto relaci.");draw()})}
     private fun profilesDialog(){val names=profiles.map{it.name+" · "+it.user}+"+ Přidat server";AlertDialog.Builder(this).setTitle("Serverové profily").setItems(names.toTypedArray()){_,i->if(i==profiles.size)profileEditor(null)else{val p=profiles[i];try{vault.save(profiles,p.id);active=p;resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}}.setNegativeButton("Zrušit",null).show()}
     private fun profileEditor(p:Profile?){val l=linear().apply{setPadding(dp(16),dp(10),dp(16),dp(10))};val scroll=ScrollView(this);scroll.addView(l);val dialog=AlertDialog.Builder(this).setView(scroll).setNegativeButton("Zrušit",null).create();onboarding(l,p){dialog.dismiss()};dialog.show()}
-    private fun settingsDialog(){val choices=arrayOf("Přidat / přepnout server","Upravit aktuální profil","Odebrat aktuální profil","Tmavý režim","Světlý režim","Podle systému","O aplikaci","Zabezpečení (otisk / PIN)","Zamknout a ukončit");AlertDialog.Builder(this).setTitle("Nastavení").setItems(choices){_,i->when(i){0->profilesDialog();1->profileEditor(active);2->{val p=active?:return@setItems;confirm("Odebrat místní profil ${p.name}? Token na serveru zůstane platný."){try{val next=profiles.filterNot{it.id==p.id};vault.save(next,next.firstOrNull()?.id?:"");vault.clearCache(p.id);profiles=next.toMutableList();active=next.firstOrNull();resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}};in 3..5->{settings.edit().putString("theme",listOf("dark","light","system")[i-3]).apply();dark=when(i){3->true;4->false;else->(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES};draw()};6->AlertDialog.Builder(this).setTitle("STRÁNKY.DEV PANEL").setMessage("0.0.1.0b R3 · Beta\nMichal Holcr\nhttps://stranky.dev\ndevelopers@stranky.dev\n\nNativní Android klient cPanel UAPI.").setPositiveButton("OK",null).show();7->securitySettings();8->{if(lockEnabled)finishAndRemoveTask()else securitySettings()}}}.show()}
+    private fun settingsDialog(){val choices=arrayOf("Přidat / přepnout server","Upravit aktuální profil","Odebrat aktuální profil","Tmavý režim","Světlý režim","Podle systému","O aplikaci","Zabezpečení (otisk / PIN)","Zamknout a ukončit");AlertDialog.Builder(this).setTitle("Nastavení").setItems(choices){_,i->when(i){0->profilesDialog();1->profileEditor(active);2->{val p=active?:return@setItems;confirm("Odebrat místní profil ${p.name}? Token na serveru zůstane platný."){try{val next=profiles.filterNot{it.id==p.id};vault.save(next,next.firstOrNull()?.id?:"");vault.clearCache(p.id);profiles=next.toMutableList();active=next.firstOrNull();resetProfile();restoreCache();page=0;draw();preload()}catch(e:Exception){toast(errorMessage(e))}}};in 3..5->{settings.edit().putString("theme",listOf("dark","light","system")[i-3]).apply();dark=when(i){3->true;4->false;else->(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES};draw()};6->showAbout();7->securitySettings();8->{if(lockEnabled)finishAndRemoveTask()else securitySettings()}}}.show()}
     @Deprecated("Legacy activity result used for compatibility") override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(!unlocked)return;val uri=data?.data;if(resultCode!=RESULT_OK||uri==null){pendingUpload=null;pendingText=null;return};when(requestCode){101->{val pending=pendingUpload;pendingUpload=null;if(pending==null||pending.first.id!=active?.id)return;val(p,d)=pending;var name="upload";contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())name=it.getString(0)};if(!validFileName(name))return;confirm("Nahrát $name do $d na ${p.name}? Soubor může přepsat existující položku."){task(label="Nahrávám…",work={contentResolver.openInputStream(uri)?.use{Api(p).upload(d,name,it)}?:error("Soubor nelze otevřít.")},done={toast("Nahráno.");draw()})}};102->{val pending=pendingText;pendingText=null;if(pending==null||pending.first.id!=active?.id)return;task(label="Ukládám do telefonu…",work={contentResolver.openOutputStream(uri,"wt")?.use{it.write(pending.second.toByteArray(Charsets.UTF_8))}?:error("Soubor nelze uložit.")},done={toast("Text uložen.")})};103->importSchema(uri)}}
 }
