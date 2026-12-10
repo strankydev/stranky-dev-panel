@@ -1,6 +1,6 @@
-# STRÁNKY.DEV PANEL · 1.0.3.0 · R7 (kandidát)
+# STRÁNKY.DEV PANEL · 1.0.4.0 · R8 (kandidát)
 
-Revize 7: WordPress webový přístup a diagnostika, zachovaný biometrický zámek. Rozpracovaný nativní Android klient cPanelu. Toto je zdrojový projekt beta verze, nikoli sestavený APK. Android 8.0+ (API 26), compile/target SDK 35, Kotlin 2.0.21, AGP 8.7.3, JDK 17. V první betě používáme nativní Android Views a HTTPSURLConnection místo doporučeného Compose/Retrofit; šifrovanou cache místo Room. Zachováváme původní sekce a barvy ze specifikace.
+Revize 8: WordPress WebView, webová relace a diagnostika, zachovaný biometrický zámek. Rozpracovaný nativní Android klient cPanelu. Toto je zdrojový projekt beta verze, nikoli sestavený APK. Android 8.0+ (API 26), compile/target SDK 35, Kotlin 2.0.21, AGP 8.7.3, JDK 17. V první betě používáme nativní Android Views a HTTPSURLConnection místo doporučeného Compose/Retrofit; šifrovanou cache místo Room. Zachováváme původní sekce a barvy ze specifikace.
 
 ## Sestavení
 
@@ -11,13 +11,12 @@ Revize 7: WordPress webový přístup a diagnostika, zachovaný biometrický zá
 
 Alternativa bez Android Studia: nahrajte obsah projektu včetně skryté složky `.github` do GitHub repozitáře, otevřete Actions → Android beta APK → Run workflow. Workflow nainstaluje SDK a Gradle, spustí testy a při úspěchu publikuje APK jako artifact. Workflow zatím nebylo spuštěno.
 
-## WordPress (R7)
+## WordPress (R8)
 
-- WP Toolkit: samostatný webový vstup v systémovém prohlížeči; přihlášení cPanelu podle potřeby. Pokud přímá cesta nefunguje, otevřete cPanel a vyberte WP Toolkit v sekci Domény.
-- Softaculous: samostatné nativní operace a webový správce, pokud jsou na hostingu dostupné.
-- WordPress Admin: ruční HTTPS adresa webu nezávislá na obou správcích.
-- Diagnostika: čtecí UAPI Features/list_features; neprokazuje funkčnost webové relace.
-- WP Toolkit není nativní API integrace ani automatické SSO. Živý test je nutný.
+- WP Toolkit a Softaculous WordPress Manager se otevírají v interním WebView. Přihlášení probíhá přes formulář cPanelu (včetně případného 2FA) nebo vloženým jednorázovým WHM SSO odkazem pro stejný server.
+- API token není webové SSO; aplikace WHM odkaz sama nevydává. Po přihlášení se využije aktuální cpsess a téma cPanelu.
+- Tlačítko cPanel umožňuje ruční výběr správce, pokud přímá cesta nefunguje. WebView blokuje jiné originy a neplatné TLS; cookies a webová data se při zavření mažou.
+- Nativní Softaculous, ruční WordPress Admin a diagnostika zůstávají. Živý test je nutný.
 
 ## Testovací účet
 

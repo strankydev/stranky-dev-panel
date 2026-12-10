@@ -162,7 +162,7 @@ class MainActivity: FragmentActivity() {
     }
     override fun onResume(){super.onResume();visible=true;aurora?.start();webmail?.onResume();timer.removeCallbacks(statusTick);if(unlocked&&page==5)statusTick.run()}
     override fun onPause(){visible=false;aurora?.stop();webmail?.onPause();timer.removeCallbacks(statusTick);super.onPause()}
-    override fun onDestroy(){wpPassword=null;timer.removeCallbacksAndMessages(null);aurora?.stop();webmailDialog?.dismiss();worker.shutdownNow();super.onDestroy()}
+    override fun onDestroy(){wpPassword=null;timer.removeCallbacksAndMessages(null);aurora?.stop();wpWebDialog?.dismiss();webmailDialog?.dismiss();worker.shutdownNow();super.onDestroy()}
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun linear(vertical:Boolean=true)=LinearLayout(this).apply { orientation=if(vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
     private fun shape(color:Int=surface, radius:Int=12)=GradientDrawable().apply { setColor(color);cornerRadius=dp(radius).toFloat();setStroke(dp(1),border) }
@@ -186,8 +186,8 @@ class MainActivity: FragmentActivity() {
     private fun about(){
         addButton(body,"← Zpět"){leaveAbout()};title(body,"O aplikaci")
         val intro=card(body);iconHeading(intro,"STRÁNKY.DEV PANEL",R.drawable.ic_info,20)
-        val version=try{packageManager.getPackageInfo(packageName,0).versionName?:"1.0.3.0"}catch(_:Exception){"1.0.3.0"}
-        intro.addView(text("Verze $version • R7 • WordPress",14,blue,true));intro.addView(text("Nativní Android aplikace pro vzdálenou správu hostingových účtů cPanel pomocí UAPI, API 2, Softaculous a webového WP Toolkit.",14,secondary))
+        val version=try{packageManager.getPackageInfo(packageName,0).versionName?:"1.0.4.0"}catch(_:Exception){"1.0.4.0"}
+        intro.addView(text("Verze $version • R8 • WordPress WebView",14,blue,true));intro.addView(text("Nativní Android aplikace pro vzdálenou správu hostingových účtů cPanel pomocí UAPI, API 2, Softaculous a webového WP Toolkit.",14,secondary))
         val authors=card(body);iconHeading(authors,"Autoři a vývoj",R.drawable.ic_user);authors.addView(text("Michal Holcr",17,fg,true));authors.addView(text("Vývojář / vlastník • STRÁNKY.DEV",14,secondary));authors.addView(text("Vývoj s asistencí ChatGPT (OpenAI).",13,secondary));linkButton(authors,"Web STRÁNKY.DEV",R.drawable.ic_globe,"https://stranky.dev/")
         val support=card(body);supportLinks(support)
         val libraries=card(body);iconHeading(libraries,"Použité knihovny",R.drawable.ic_code)
@@ -227,7 +227,7 @@ class MainActivity: FragmentActivity() {
             controls.addView(iconButton(R.drawable.ic_refresh,"Obnovit přehled"){draw();preload()},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(5)})
             controls.addView(iconButton(R.drawable.ic_settings,"Nastavení"){settingsDialog()},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(5)})
         }
-        status=text(if(active==null)"1.0.3.0 · WP Engine  •  Připojení k hostingu" else "",12,secondary)
+        status=text(if(active==null)"1.0.4.0 · WP Engine  •  Připojení k hostingu" else "",12,secondary)
         root.addView(status)
         val scroll=ScrollView(this).apply{isFillViewport=true};body=linear();scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         if(page==4){about();return}
@@ -294,7 +294,7 @@ class MainActivity: FragmentActivity() {
             }catch(e:Exception){toast(errorMessage(e))}
         };parent.addView(text("Token vytvoříte v cPanelu → Security → Manage API Tokens. HTTPS je povinné; neplatné certifikáty nejsou přijímány.",13,secondary))
     }
-    private fun resetProfile(){wpPassword=null;wpSites=null;wpProblem=null;wpAttempted=false;wpDiagnostic=null;syncEpoch++;cache.clear();cacheTime=0;syncPending=0;syncErrors.clear();dir="";home="";pendingUpload=null;pendingText=null}
+    private fun resetProfile(){wpWebDialog?.dismiss();wpPassword=null;wpSites=null;wpProblem=null;wpAttempted=false;wpDiagnostic=null;syncEpoch++;cache.clear();cacheTime=0;syncPending=0;syncErrors.clear();dir="";home="";pendingUpload=null;pendingText=null}
     private fun restoreCache(){val p=active?:return;try{val j=vault.loadCache(p.id)?:return;cacheTime=j.optLong("timestamp");j.keys().forEach{k->if(k!="timestamp")cache[k]=j.opt(k).takeUnless{it==JSONObject.NULL}};updateHome(cache["account"])}catch(_:Exception){vault.clearCache(p.id)}}
     private fun persistCache(){val p=active?:return;try{vault.saveCache(p.id,cache);cacheTime=System.currentTimeMillis()}catch(_:Exception){/* RAM data remain usable */}}
     private fun updateHome(result:Any?){if(result is JSONObject){home=result.optString("homedir",result.optString("home",""));if(dir.isEmpty())dir=home}}
@@ -428,14 +428,75 @@ class MainActivity: FragmentActivity() {
         val input=field(l,"Heslo cPanel účtu",secret=true)
         AlertDialog.Builder(this).setTitle("Přihlášení Softaculous").setView(l).setNegativeButton("Zrušit",null).setNeutralButton("Použít profil"){_,_->if(active?.id==p.id&&!wpBusy){wpPassword=null;wpSites=null;wpLoad()}}.setPositiveButton("Přihlásit"){_,_->if(active?.id==p.id&&!wpBusy){val s=input.text.toString();if(s.isNotBlank()){wpPassword=p.id to s;wpSites=null;wpLoad()}else toast("Zadejte heslo.")}}.show()
     }
+    private var wpWebDialog:android.app.Dialog?=null
+    private var wpWebCleaning=false
+    private fun openWpWeb(target:String){
+        val p=active?:return
+        if(wpWebDialog!=null||wpWebCleaning||webmailDialog!=null||webmailLoading)return
+        val route=WpSessionRoute(p.url)
+        val options=arrayOf("Přihlásit v cPanelu", "Jednorázový SSO odkaz (WHM)")
+        AlertDialog.Builder(this).setTitle("WordPress · webová relace").setItems(options){_,i->
+            if(active?.id!=p.id)return@setItems
+            if(i==0)showWpWeb(p,target,null) else {
+                val l=linear().apply{setPadding(dp(16),dp(8),dp(16),dp(8))}
+                val input=field(l,"Jednorázová HTTPS URL pro tento cPanel",secret=true)
+                AlertDialog.Builder(this).setTitle("SSO cPanel").setView(l).setNegativeButton("Zrušit",null).setPositiveButton("Otevřít"){_,_->
+                    val url=input.text.toString().trim();input.text.clear()
+                    if(active?.id==p.id){if(route.sso(url))showWpWeb(p,target,url) else toast("Neplatný SSO odkaz pro tento server.")}
+                }.show()
+            }
+        }.setNegativeButton("Zrušit",null).show()
+    }
+    private fun showWpWeb(p:Profile,target:String,sso:String?){
+        if(wpWebDialog!=null||wpWebCleaning||webmailDialog!=null||webmailLoading||isDestroyed||isFinishing||active?.id!=p.id)return
+        val route=WpSessionRoute(p.url)
+        val dialog=android.app.Dialog(this,android.R.style.Theme_Material_Light_NoActionBar)
+        wpWebDialog=dialog
+        val container=linear();val bar=row(container)
+        val view=WebView(this);val feedback=text("Připojuji k cPanelu…",13,secondary)
+        val progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100}
+        var disposed=false;var rendererGone=false;var ready=false;var pending=target!="home";var sessionHome:String?=null;var pageFailed=false
+        bar.addView(button("Zavřít"){dialog.dismiss()},LinearLayout.LayoutParams(0,-2,1f))
+        bar.addView(button("cPanel"){if(ready){pending=false;view.loadUrl(sessionHome?:route.origin+"/")}},LinearLayout.LayoutParams(0,-2,1f))
+        bar.addView(button("Správce"){if(ready){val url=view.url?.let{route.destination(it,target)}?:sessionHome?.let{route.destination(it,target)};if(url!=null){pending=false;view.loadUrl(url)}else toast("Nejdříve dokončete přihlášení.")}},LinearLayout.LayoutParams(0,-2,1f))
+        bar.addView(button("Obnovit"){if(ready)view.reload()},LinearLayout.LayoutParams(0,-2,1f))
+        container.addView(progress,LinearLayout.LayoutParams(-1,dp(4)));container.addView(feedback);container.addView(view,LinearLayout.LayoutParams(-1,0,1f))
+        container.setBackgroundColor(Color.WHITE);feedback.setTextColor(Color.DKGRAY);view.setBackgroundColor(Color.WHITE)
+        view.settings.apply{javaScriptEnabled=true;domStorageEnabled=true;useWideViewPort=true;loadWithOverviewMode=true;builtInZoomControls=true;displayZoomControls=false;allowFileAccess=false;allowContentAccess=false;mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW;javaScriptCanOpenWindowsAutomatically=false;setSupportMultipleWindows(false);cacheMode=WebSettings.LOAD_NO_CACHE;saveFormData=false; if(Build.VERSION.SDK_INT>=33)setAlgorithmicDarkeningAllowed(false)}
+        val cookies=CookieManager.getInstance();cookies.setAcceptCookie(true);cookies.setAcceptThirdPartyCookies(view,false)
+        WebView.setWebContentsDebuggingEnabled(false)
+        val timeout=Runnable{if(!disposed)feedback.text="Načítání trvá déle. Zkuste Obnovit nebo cPanel."}
+        view.webViewClient=object:WebViewClient(){
+            override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest):Boolean{if(!route.allows(r.url.toString())){if(r.isForMainFrame)feedback.text="Přechod mimo server cPanel byl zablokován.";return true};return false}
+            override fun shouldInterceptRequest(v:WebView,r:WebResourceRequest):WebResourceResponse?=if(route.allows(r.url.toString()))null else WebResourceResponse("text/plain","UTF-8",java.io.ByteArrayInputStream(byteArrayOf()))
+            override fun onPageStarted(v:WebView,url:String,favicon:Bitmap?){if(!route.allows(url)){v.stopLoading();return};pageFailed=false;feedback.text="Načítám cPanel…";timer.removeCallbacks(timeout);timer.postDelayed(timeout,45000)}
+            override fun onPageFinished(v:WebView,url:String){
+                if(disposed||pageFailed||!route.allows(url)||v.url!=url)return
+                timer.removeCallbacks(timeout)
+                val next=route.destination(url,target)
+                if(next!=null){val token=route.token(url);sessionHome=route.origin+token+"/frontend/"+java.net.URI(url).path.removePrefix("$token/frontend/").substringBefore('/')+"/index.html";if(pending){pending=false;if(url!=next){v.loadUrl(next);return}}}
+                if(route.token(url)==null){feedback.text="Přihlaste se do cPanelu (včetně případného 2FA)."}else feedback.text="Webová relace cPanelu · ${if(target=="toolkit")"WP Toolkit" else if(target=="softaculous")"WordPress Manager" else "cPanel"}"
+            }
+            override fun onReceivedError(v:WebView,r:WebResourceRequest,e:android.webkit.WebResourceError){if(r.isForMainFrame){pageFailed=true;timer.removeCallbacks(timeout);feedback.text="Chyba načítání (${e.errorCode}). Zkuste cPanel nebo Obnovit."}}
+            override fun onReceivedHttpError(v:WebView,r:WebResourceRequest,e:WebResourceResponse){if(r.isForMainFrame){pageFailed=true;timer.removeCallbacks(timeout);feedback.text="HTTP ${e.statusCode}. Zkuste cPanel a otevřete správce ručně."}}
+            override fun onReceivedSslError(v:WebView,h:android.webkit.SslErrorHandler,e:android.net.http.SslError){h.cancel();pageFailed=true;timer.removeCallbacks(timeout);feedback.text="Neplatný HTTPS certifikát. Připojení zastaveno."}
+            override fun onRenderProcessGone(v:WebView,d:android.webkit.RenderProcessGoneDetail):Boolean{rendererGone=true;dialog.dismiss();toast("WebView se ukončil. Otevřete správce znovu.");return true}
+        }
+        view.webChromeClient=object:WebChromeClient(){override fun onProgressChanged(v:WebView,n:Int){progress.progress=n;progress.visibility=if(n==100)View.GONE else View.VISIBLE}}
+        dialog.setContentView(container)
+        dialog.setOnDismissListener{disposed=true;timer.removeCallbacks(timeout);if(!rendererGone){view.stopLoading();view.clearHistory();view.clearCache(true)};container.removeView(view);view.destroy();wpWebDialog=null;wpWebCleaning=true;android.webkit.WebStorage.getInstance().deleteAllData();cookies.removeAllCookies{cookies.flush();wpWebCleaning=false}}
+        dialog.show();dialog.window?.setLayout(-1,-1);dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        cookies.removeAllCookies{if(!disposed&&active?.id==p.id){cookies.flush();ready=true;view.loadUrl(sso?:route.origin+"/")}}
+    }
+
     private fun wordpress(){
         val p=active?:return
         title(body,"WordPress")
         body.addView(text("WP Engine · WP Toolkit / Softaculous",14,blue,true))
         val toolkit=card(body);iconHeading(toolkit,"WP Toolkit · cPanel",R.drawable.ic_wordpress)
-        toolkit.addView(text("Webový správce využívá přihlášení v prohlížeči. API token není webová relace.",14,secondary))
-        addButton(toolkit,"Otevřít WP Toolkit"){openLink(WpBrowser.toolkit(p.url))}
-        addButton(toolkit,"Otevřít cPanel (náhradní přístup)"){openLink(WpBrowser.home(p.url))}
+        toolkit.addView(text("Webový správce se otevírá v aplikaci. Přihlaste se do cPanelu nebo použijte jednorázový WHM SSO odkaz.",14,secondary))
+        addButton(toolkit,"Otevřít WP Toolkit"){openWpWeb("toolkit")}
+        addButton(toolkit,"Otevřít cPanel (náhradní přístup)"){openWpWeb("home")}
         addButton(toolkit,"WordPress Admin · zadat adresu"){wpManualAdmin()}
         addButton(toolkit,"Diagnostika dostupnosti"){wpDiagnose()}
         wpDiagnostic?.let{toolkit.addView(text(it,14,secondary))}
@@ -443,7 +504,7 @@ class MainActivity: FragmentActivity() {
         val buttons=row(actions)
         buttons.addView(button("+ Instalovat"){if(!wpBusy)wpInstall(false) else toast("Probíhá operace.")},LinearLayout.LayoutParams(0,-2,1f))
         buttons.addView(button("Importovat"){if(!wpBusy)wpInstall(true) else toast("Probíhá operace.")},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
-        addButton(actions,"Otevřít Softaculous WordPress Manager (web)"){openLink(wpApi(p).managerUrl())}
+        addButton(actions,"Otevřít Softaculous WordPress Manager (web)"){openWpWeb("softaculous")}
         addButton(actions,"Přihlášení Softaculous / použít heslo"){if(!wpBusy)wpPasswordDialog() else toast("Probíhá operace.")}
         val heading=row(body);heading.addView(text("Instalace Softaculous",19,fg,true),LinearLayout.LayoutParams(0,-2,1f));heading.addView(iconButton(R.drawable.ic_refresh,"Obnovit instalace"){wpLoad()},LinearLayout.LayoutParams(dp(44),dp(44)))
         if(wpBusy)body.addView(text("Probíhá komunikace se Softaculous…",13,secondary))
@@ -479,7 +540,7 @@ class MainActivity: FragmentActivity() {
             val result=runCatching{Api(p).call("Features","list_features")}
             val message=result.fold({data->
                 val summary=WpFeatureReport.describe(data)
-                "cPanel UAPI odpovědělo. $summary Ověřte skutečný přístup otevřením WP Toolkit v prohlížeči."
+                "cPanel UAPI odpovědělo. $summary Ověřte skutečný přístup otevřením WP Toolkit v aplikaci."
             },{e->"Diagnostika cPanel UAPI: "+errorMessage(e)})
             runOnUiThread{
                 wpBusy=false
@@ -532,7 +593,7 @@ class MainActivity: FragmentActivity() {
             7->wpExtensions(site,"themes")
             8->wpCopy(site,true)
             9->wpCopy(site,false)
-            10->if(active?.id==p.id)openLink(wpApi(p).managerUrl())
+            10->if(active?.id==p.id)openWpWeb("softaculous")
         }}.setNegativeButton("Zavřít",null).show()
     }
 
@@ -586,7 +647,7 @@ class MainActivity: FragmentActivity() {
         task(work={Api(p).call("Email","list_pops_with_disk")},done={cache["email"]=it;persistCache();show(search.text.toString())},failed={list.addView(text(it,14,secondary))})
     }
     private fun openMailbox(p:Profile,address:String,direct:Boolean=true){
-        if(webmailLoading||webmailDialog!=null)return
+        if(webmailLoading||webmailDialog!=null||wpWebDialog!=null||wpWebCleaning)return
         webmailLoading=true
         task(p,label="Otevírám webmail…",work={WebmailSession.create(p,address,direct)},done={session->
             webmailLoading=false;showWebmail(p,address,session)

@@ -1,5 +1,11 @@
 # CHANGELOG – STRÁNKY.DEV PANEL
 
+## [1.0.4.0] – R8 – 2026-12-10 (kandidát)
+- Interní WebView pro WP Toolkit, Softaculous WordPress Manager a cPanel.
+- Přihlášení přes cPanel nebo vložený WHM SSO odkaz; zachování cpsess a cookies v relaci.
+- Omezení originu, chybové hlášky, čištění webových dat.
+- Android build a živý test zatím neprovedeny.
+
 ## [1.0.3.0] – R7 – 2026-12-10 (kandidát)
 - Samostatný webový vstup WP Toolkit a náhradní přístup přes cPanel.
 - Ruční otevření HTTPS WordPress Admin nezávisle na Softaculous.
