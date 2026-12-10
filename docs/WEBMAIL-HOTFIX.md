@@ -1,16 +1,18 @@
-# R5 — oprava Webmailu a SSO
+# R5-SSO2 — maximalizovaný Webmail a diagnostika
 
-- Výchozí HTTPS adresa: `https://webmail.stranky.dev` (port 443). Stejná adresa pro ruční přihlášení.
-- SSO: UAPI vytvoří novou jednorázovou relaci pro vybranou schránku; POST `session` na `/cpsess…/login`. Při neúspěchu lze tlačítkem **SSO :2096** vytvořit novou relaci a použít přímý hostname vrácený API. Jednorázová relace se neopakuje.
-- Cookies včetně cookies třetích stran, JavaScript, DOM Storage (localStorage/sessionStorage), obrázky a přesměrování mezi povolenými HTTPS adresami. TLS se nadále ověřuje; externí originy a HTTP zůstávají blokované.
-- Automatický přechod do Roundcube z Webmail Home používá aktuální token a host po přesměrování. Viditelný průběh, chyby sítě/HTTP/TLS, timeout 30 sekund a ruční volby místo prázdné obrazovky.
-- Relace zůstává aktivní při otevřeném Webmailu; cookies a data jsou vyčištěny při zavření, aby se další schránka neotevřela pod předchozím účtem.
-- Změněny pouze MainActivity.kt (část Webmail) a WebmailSession.kt; stav služeb, stat.txt, verze a ostatní soubory R5 beze změny. Balíček je aktualizační ZIP, ne celý projekt ani APK.
+- Vychází z přesně dodaného ZIP R5-SSO-Webmail-1, nepřepisuje jiné obrazovky ani workflow.
+- SSO výchozí: hostname z UAPI a HTTPS port 2096 (podle dokumentace cPanel); při null hostname použije server profilu. Proxy webmail.stranky.dev:443 je volitelný pokus s novou jednorázovou relací.
+- Samostatné neplovoucí okno Dialog s plnou šířkou/výškou, respektuje systémové lišty a klávesnici. Záhlaví je kompaktní: zpět, Roundcube, menu. WebView vyplní zbývající prostor.
+- Diagnostika v menu ⋮ a při chybě: anonymizovaná cílová cesta, průběh, WebView verze, síťové/HTTP/TLS chyby, blokované požadavky, stav DOM, vykreslení, timeout 45 s a rozměry. Bez API tokenu, přihlašovací relace, cookies, adresy schránky a obsahu pošty. Hostname může být viditelný.
+- Ruční přihlášení v okně nebo externím prohlížeči, případně proxy. Externí prohlížeč nedostane SSO token. Nepovolují se neplatné certifikáty.
+- Přechod do Roundcube z Webmail Home se pokusí použít aktuální token a origin. Cookies a lokální webová data se čistí při zavření.
+- Volitelný lokální test HTTP mimo WebView: `python scripts/webmail-diagnostika.py` (Termux: `pkg install python`). Vyžaduje vlastní přístup k cPanelu, zadávaný lokálně. Token skrytý. Nevypisuje tělo odpovědi, session, cookies ani celé URL; nepřeposílá autentizaci na jiný host. Test vytváří vlastní jednorázovou relaci, nemění poštu ani hesla.
+- versionCode 6 / versionName 0.0.1.0b-r5-sso2.
 
-## Ověření po sestavení
-1. Otevřít vybranou schránku, zkontrolovat SSO a obsah Roundcube.
-2. Pokud proxy SSO nefunguje, zkusit SSO :2096, poté ruční login na webmail.stranky.dev.
-3. Zavřít Webmail, otevřít jinou schránku a ověřit, že relace nejsou sdílené.
-4. Zkusit offline režim a neplatný certifikát; očekává se viditelná chyba, nikoli obejití TLS.
+## Ověření
+Lokálně: 9 kontrol Kotlin (test double pro API/JSON), syntaxe Pythonu a integrita ZIP. Android kompilace, vykreslení a přihlášení na skutečný server nejsou ověřeny v tomto prostředí.
 
-Živou dostupnost webmail.stranky.dev ani Android sestavení nelze v tomto prostředí ověřit (chybí celý Gradle projekt a Android SDK). Funkčnost SSO přes proxy závisí na konfiguraci cPanelu. 
+1. Sestavit a nainstalovat APK. Otevřít schránku. Pokud nefunguje, ⋮ → Kopírovat diagnostiku.
+2. Zkusit ruční přihlášení v prohlížeči, aby se odlišil problém WebView od síťové dostupnosti nebo konfigurace serveru.
+3. Podle potřeby spustit Python diagnostiku HTTP. Nezveřejňovat přístupové údaje ani screenshoty soukromých e-mailů.
+4. Zkontrolovat dvě schránky po sobě, návrat, klávesnici, otáčení obrazovky a chybu TLS.

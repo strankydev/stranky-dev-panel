@@ -23,7 +23,24 @@ class WebmailSession private constructor(val origin:String,val directOrigin:Stri
             val direct=directOrigin?.let{URI(it)}
             return direct!=null&&host.equals(direct.host,true)&&port==2096
         }
-        fun create(p:Profile,address:String,direct:Boolean=false):WebmailSession {
+        fun profileOrigin(p:Profile):String {
+            val host=URI(Endpoint.normalize(p.url)).host ?: error("Neplatný hostname cPanelu.")
+            return URI("https",null,host,2096,null,null,null).toASCIIString()
+        }
+        /** Diagnostic output includes only a validated hostname/port and known page category. */
+        fun safeLocation(raw:String):String=runCatching {
+            val u=URI(raw);val host=u.host ?: return@runCatching "(bez hostname)"
+            if(!u.scheme.equals("https",true))return@runCatching "(nepovolený protokol)"
+            val path=u.path.orEmpty();val category=when {
+                path.trimEnd('/').endsWith("/login")->"login"
+                path.contains("/3rdparty/roundcube/")->"Roundcube"
+                path.contains("/webmail/")->"Webmail Home"
+                path.isBlank()||path=="/"->"kořen"
+                else->"jiná cesta"
+            }
+            "https://$host${if(u.port!=-1) ":${u.port}" else ""} [$category]"
+        }.getOrDefault("(neplatná URL)")
+        fun create(p:Profile,address:String,direct:Boolean=true):WebmailSession {
             val local=address.substringBeforeLast('@',"");val domain=address.substringAfterLast('@',"")
             require(local.isNotBlank()&&domain.isNotBlank()){ "Neplatná e-mailová adresa." }
             val data=Api(p).call("Session","create_webmail_session_for_mail_user",mapOf("login" to local,"domain" to domain)) as? JSONObject ?:error("Server neposkytl webmailovou relaci.")
