@@ -18,5 +18,5 @@ jobs:
       - run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: STRANKY-DEV-PANEL-1.0.4.0-r8-debug
+          name: STRANKY-DEV-PANEL-1.0.6.0-r10-debug
           path: app/build/outputs/apk/debug/app-debug.apk
