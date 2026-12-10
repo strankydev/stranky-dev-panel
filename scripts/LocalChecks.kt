@@ -9,5 +9,9 @@ fun main(){
  check(runCatching{FilePaths.operation("chmod","a.txt","",metadata="9999")}.isFailure)
  check(FilePaths.operation("copy","a.txt","", "b.txt")["destfiles"]=="b.txt")
  check(Catalog.probes.size==15)
+ check(Catalog.tools.all{it.description.isNotBlank() && it.params.all{spec->spec.label.isNotBlank() && spec.hint.isNotBlank()}})
+ check(Catalog.tools.filter{it.module=="Cron"}.all{it.legacy})
+ check(Catalog.probes.first{it.module=="LangPHP"}.function=="php_get_installed_versions")
+ check(Catalog.probes.first{it.module=="Cron"}.function=="listcron" && Catalog.probes.first{it.module=="Cron"}.legacy)
  println("PASS: endpoint, encoding, file paths, permissions, diagnostics; ${Catalog.tools.size} API presets")
 }
